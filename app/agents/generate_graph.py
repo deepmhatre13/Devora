@@ -8,6 +8,8 @@ from typing import Optional
 
 logger = logging.getLogger("devora.pipeline")
 
+MAX_GENERATION_ATTEMPTS = 3
+
 from app.agents.state import AttemptSummary, GenerateState
 from app.core.models import ModelGateway
 from app.core.retry_policy import RetryDecision, RetryPolicy
@@ -46,7 +48,8 @@ class DevoraPipeline:
         tokens_used = 0
         recent_sigs: list[str] = []
 
-        while state.terminal_reason is None and state.attempts < self.policy.max_generations:
+        max_attempts = min(self.policy.max_generations, MAX_GENERATION_ATTEMPTS)
+        while state.terminal_reason is None and state.attempts < max_attempts:
             state.attempts += 1
             prompt = (
                 "Generate a Python project as a single valid JSON object matching this exact schema:\n"
