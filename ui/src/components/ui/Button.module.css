@@ -1,0 +1,68 @@
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 8px 16px;
+  border-radius: var(--radius-control);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.2;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: background-color var(--dur-fast) var(--ease-standard), border-color var(--dur-fast) var(--ease-standard);
+}
+
+.btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.sm {
+  min-height: 32px;
+  padding: 6px 12px;
+  font-size: 13px;
+}
+
+.primary {
+  background: var(--brand-primary);
+  color: var(--text-on-primary);
+}
+.primary:hover:not(:disabled) {
+  background: var(--brand-emerald);
+}
+
+.forest {
+  background: var(--brand-forest);
+  color: #FFFFFF;
+}
+.forest:hover:not(:disabled) {
+  background: var(--brand-dark);
+}
+
+.secondary {
+  background: var(--bg);
+  color: var(--text);
+  border-color: var(--border-control);
+}
+.secondary:hover:not(:disabled) {
+  background: var(--surface-muted);
+}
+
+.danger {
+  background: var(--error);
+  color: #FFFFFF;
+}
+.danger:hover:not(:disabled) {
+  background: #B91C1C;
+}
+
+.ghost {
+  background: transparent;
+  color: var(--text-forest);
+}
+.ghost:hover:not(:disabled) {
+  background: var(--surface-mint);
+}

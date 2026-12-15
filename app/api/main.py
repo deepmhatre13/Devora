@@ -1,0 +1,694 @@
+from __future__ import annotations
+
+import json
+import re
+import secrets
+import uuid
+from datetime import datetime, timedelta, timezone
+from typing import Literal, Optional
+from urllib.parse import urlencode
+
+import requests
+from fastapi import APIRouter, Cookie, Depends, FastAPI, HTTPException, Request, Response, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, RedirectResponse
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+from app.api.security import (
+    check_auth_rate_limit,
+    create_browser_session,
+    enforce_user_quotas,
+    get_db,
+    get_owned_run,
+    get_settings,
+    hash_password,
+    normalize_email,
+    require_auth,
+    revoke_session,
+    verify_password,
+)
+from app.core.config import Settings
+from app.db.database import Database
+from app.services.approval import ApprovalConflictError, ApprovalService
+from app.services.artifacts import ArtifactService, ArtifactTamperError
+from app.services.token_crypto import TokenCrypto, TokenCryptoError
+
+
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+class RegisterRequest(BaseModel):
+    full_name: str = Field(min_length=1, max_length=120)
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=8, max_length=128)
+    confirm_password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("full_name")
+    @classmethod
+    def clean_name(cls, v: str) -> str:
+        cleaned = v.strip()
+        if not cleaned:
+            raise ValueError("Full name is required")
+        return cleaned
+
+    @field_validator("email")
+    @classmethod
+    def validate_email_format(cls, v: str) -> str:
+        norm = normalize_email(v)
+        if not _EMAIL_RE.match(norm):
+            raise ValueError("Invalid email address")
+        return norm
+
+    @field_validator("password")
+    @classmethod
+    def validate_password_strength(cls, v: str) -> str:
+        if not any(c.isalpha() for c in v) or not any(c.isdigit() for c in v):
+            raise ValueError("Password must contain at least one letter and one number")
+        return v
+
+    @model_validator(mode="after")
+    def passwords_match(self) -> "RegisterRequest":
+        if self.password != self.confirm_password:
+            raise ValueError("Passwords do not match")
+        return self
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=1, max_length=128)
+
+
+class CreateRunRequest(BaseModel):
+    request: str = Field(min_length=1, max_length=10_000)
+
+
+class DecisionRequest(BaseModel):
+    approval_id: str
+    artifact_manifest_sha256: str
+    execution_id: str
+    nonce: str
+    repo_name: str = ""
+
+
+class PublishConfirmRequest(BaseModel):
+    integration_id: str
+    repo_name: str = Field(min_length=1, max_length=100)
+    visibility: Literal["private", "public"] = "private"
+
+    @field_validator("repo_name")
+    @classmethod
+    def validate_repo_name(cls, v: str) -> str:
+        cleaned = re.sub(r"[^a-zA-Z0-9._-]", "-", v.strip()).strip("-")
+        if not cleaned:
+            raise ValueError("Invalid repository name")
+        return cleaned
+
+
+def create_app(settings: Optional[Settings] = None) -> FastAPI:
+    cfg = settings or Settings.from_env()
+    db = Database(cfg.db_path)
+    db.init_schema()
+
+    app = FastAPI(title="Devora API", version="0.1.0")
+    app.state.settings = cfg
+    app.state.db = db
+
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["Content-Type", "X-API-Key", "X-CSRF-Token"],
+    )
+
+    @app.middleware("http")
+    async def limit_request_size(request: Request, call_next):
+        content_length = request.headers.get("content-length")
+        if content_length and int(content_length) > cfg.max_request_bytes:
+            return JSONResponse(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                content={"detail": "Request body too large"},
+            )
+        body = await request.body()
+        if len(body) > cfg.max_request_bytes:
+            return JSONResponse(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                content={"detail": "Request body too large"},
+            )
+        return await call_next(request)
+
+    @app.get("/healthz")
+    def healthz():
+        return {"status": "ok"}
+
+    @app.get("/readyz")
+    def readyz(db: Database = Depends(get_db)):
+        try:
+            with db.connect() as conn:
+                conn.execute("SELECT 1").fetchone()
+        except Exception as exc:
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=f"DB not ready: {exc}")
+        return {"status": "ready"}
+
+    def _set_session_cookie(response: Response, session_id: str) -> None:
+        response.set_cookie(
+            key="devora_session",
+            value=session_id,
+            httponly=True,
+            samesite="lax",
+            secure=(cfg.app_env == "production"),
+            max_age=86400,
+        )
+
+    @app.post("/v1/auth/register", status_code=status.HTTP_201_CREATED)
+    def register_endpoint(
+        body: RegisterRequest,
+        request: Request,
+        response: Response,
+        db: Database = Depends(get_db),
+    ):
+        client_ip = request.client.host if request.client else "unknown"
+        check_auth_rate_limit(client_ip)
+
+        user_id = str(uuid.uuid4())
+        now = datetime.now(timezone.utc).isoformat()
+        pw_hash = hash_password(body.password)
+
+        with db.connect() as conn:
+            existing = conn.execute("SELECT 1 FROM users WHERE email = ?", (body.email,)).fetchone()
+            if existing is not None:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="An account with this email already exists",
+                )
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                """
+                INSERT INTO users (user_id, full_name, email, password_hash, status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, 'active', ?, ?)
+                """,
+                (user_id, body.full_name, body.email, pw_hash, now, now),
+            )
+            conn.execute("COMMIT")
+
+        session_id, csrf_token = create_browser_session(db, user_id)
+        _set_session_cookie(response, session_id)
+        return {
+            "user_id": user_id,
+            "full_name": body.full_name,
+            "email": body.email,
+            "csrf_token": csrf_token,
+        }
+
+    @app.post("/v1/auth/login")
+    def login_endpoint(
+        body: LoginRequest,
+        request: Request,
+        response: Response,
+        db: Database = Depends(get_db),
+    ):
+        client_ip = request.client.host if request.client else "unknown"
+        check_auth_rate_limit(client_ip)
+
+        email = normalize_email(body.email)
+        with db.connect() as conn:
+            row = conn.execute(
+                "SELECT user_id, full_name, email, password_hash, status FROM users WHERE email = ?",
+                (email,),
+            ).fetchone()
+
+        if row is None or row["status"] != "active" or not verify_password(body.password, row["password_hash"]):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid email or password",
+            )
+
+        session_id, csrf_token = create_browser_session(db, str(row["user_id"]))
+        _set_session_cookie(response, session_id)
+        return {
+            "user_id": str(row["user_id"]),
+            "full_name": row["full_name"],
+            "email": row["email"],
+            "csrf_token": csrf_token,
+        }
+
+    @app.get("/v1/auth/session")
+    def get_session_endpoint(
+        devora_session: str | None = Cookie(default=None),
+        db: Database = Depends(get_db),
+    ):
+        if not devora_session:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with db.connect() as conn:
+            row = conn.execute(
+                """
+                SELECT s.user_id, s.csrf_token, u.full_name, u.email
+                FROM sessions s
+                JOIN users u ON u.user_id = s.user_id
+                WHERE s.session_id = ? AND s.expires_at > ? AND u.status = 'active'
+                """,
+                (devora_session, now_iso),
+            ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session expired or invalid")
+        return {
+            "authenticated": True,
+            "user_id": str(row["user_id"]),
+            "full_name": row["full_name"],
+            "email": row["email"],
+            "csrf_token": row["csrf_token"],
+        }
+
+    @app.post("/v1/auth/logout")
+    def logout_endpoint(
+        response: Response,
+        devora_session: str | None = Cookie(default=None),
+        db: Database = Depends(get_db),
+    ):
+        if devora_session:
+            revoke_session(db, devora_session)
+        response.delete_cookie("devora_session")
+        return {"status": "logged_out"}
+
+    @app.get("/v1/auth/github/login")
+    def github_oauth_login(
+        user_id: str = Depends(require_auth),
+        db: Database = Depends(get_db),
+        cfg: Settings = Depends(get_settings),
+    ):
+        if not cfg.github_oauth_client_id or not cfg.github_oauth_client_secret:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="GitHub OAuth is not configured on the server",
+            )
+        state = secrets.token_urlsafe(32)
+        now = datetime.now(timezone.utc)
+        expires_at = (now + timedelta(minutes=10)).isoformat()
+        with db.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "INSERT INTO oauth_states (state, user_id, provider, expires_at, created_at) VALUES (?, ?, 'github', ?, ?)",
+                (state, user_id, expires_at, now.isoformat()),
+            )
+            conn.execute(
+                "INSERT INTO audit_events (event_id, run_id, user_id, event_type, payload_json, created_at) VALUES (?, NULL, ?, 'github.oauth.started', '{}', ?)",
+                (str(uuid.uuid4()), user_id, now.isoformat()),
+            )
+            conn.execute("COMMIT")
+
+        params = urlencode(
+            {
+                "client_id": cfg.github_oauth_client_id,
+                "redirect_uri": cfg.github_oauth_callback_url,
+                "scope": "repo",
+                "state": state,
+            }
+        )
+        return RedirectResponse(url=f"https://github.com/login/oauth/authorize?{params}", status_code=302)
+
+    @app.get("/v1/auth/github/callback")
+    def github_oauth_callback(
+        code: Optional[str] = None,
+        state: Optional[str] = None,
+        error: Optional[str] = None,
+        db: Database = Depends(get_db),
+        cfg: Settings = Depends(get_settings),
+    ):
+        if error or not code or not state:
+            return RedirectResponse(url=f"{cfg.frontend_url}?github_error=oauth_denied", status_code=302)
+
+        now = datetime.now(timezone.utc)
+        now_iso = now.isoformat()
+        with db.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT user_id, expires_at, consumed_at FROM oauth_states WHERE state = ? AND provider = 'github'",
+                (state,),
+            ).fetchone()
+            if row is None or row["consumed_at"] is not None or row["expires_at"] <= now_iso:
+                conn.execute("COMMIT")
+                return RedirectResponse(url=f"{cfg.frontend_url}?github_error=invalid_state", status_code=302)
+            conn.execute("UPDATE oauth_states SET consumed_at = ? WHERE state = ?", (now_iso, state))
+            conn.execute("COMMIT")
+        user_id = str(row["user_id"])
+
+        try:
+            crypto = TokenCrypto(
+                cfg.github_token_encryption_key.get_secret_value() if cfg.github_token_encryption_key else None
+            )
+            token_res = requests.post(
+                "https://github.com/login/oauth/access_token",
+                headers={"Accept": "application/json"},
+                data={
+                    "client_id": cfg.github_oauth_client_id,
+                    "client_secret": cfg.github_oauth_client_secret.get_secret_value(),
+                    "code": code,
+                    "redirect_uri": cfg.github_oauth_callback_url,
+                },
+                timeout=10,
+            )
+            token_data = token_res.json()
+            access_token = token_data.get("access_token")
+            if not access_token:
+                raise ValueError("Missing access_token in GitHub response")
+
+            gh_user_res = requests.get(
+                "https://api.github.com/user",
+                headers={"Authorization": f"Bearer {access_token}", "Accept": "application/vnd.github+json"},
+                timeout=10,
+            )
+            gh_user = gh_user_res.json()
+            provider_user_id = str(gh_user["id"])
+            github_username = str(gh_user["login"])
+            encrypted = crypto.encrypt(access_token)
+        except Exception:
+            with db.connect() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute(
+                    "INSERT INTO audit_events (event_id, run_id, user_id, event_type, payload_json, created_at) VALUES (?, NULL, ?, 'github.oauth.failed', '{}', ?)",
+                    (str(uuid.uuid4()), user_id, now_iso),
+                )
+                conn.execute("COMMIT")
+            return RedirectResponse(url=f"{cfg.frontend_url}?github_error=exchange_failed", status_code=302)
+
+        with db.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            existing = conn.execute(
+                "SELECT id FROM user_integrations WHERE user_id = ? AND provider = 'github' AND provider_user_id = ?",
+                (user_id, provider_user_id),
+            ).fetchone()
+            if existing:
+                integ_id = str(existing["id"])
+                conn.execute(
+                    """
+                    UPDATE user_integrations
+                    SET github_username = ?, encrypted_access_token = ?, scopes = ?, updated_at = ?, revoked_at = NULL
+                    WHERE id = ?
+                    """,
+                    (github_username, encrypted, token_data.get("scope", "repo"), now_iso, integ_id),
+                )
+            else:
+                integ_id = str(uuid.uuid4())
+                conn.execute(
+                    """
+                    INSERT INTO user_integrations (
+                        id, user_id, provider, provider_user_id, github_username,
+                        encrypted_access_token, scopes, connected_at, updated_at, revoked_at
+                    ) VALUES (?, ?, 'github', ?, ?, ?, ?, ?, ?, NULL)
+                    """,
+                    (integ_id, user_id, provider_user_id, github_username, encrypted, token_data.get("scope", "repo"), now_iso, now_iso),
+                )
+            conn.execute(
+                "INSERT INTO audit_events (event_id, run_id, user_id, event_type, payload_json, created_at) VALUES (?, NULL, ?, 'github.oauth.connected', ?, ?)",
+                (str(uuid.uuid4()), user_id, json.dumps({"integration_id": integ_id, "github_username": github_username}), now_iso),
+            )
+            conn.execute("COMMIT")
+
+        return RedirectResponse(url=f"{cfg.frontend_url}?github=connected", status_code=302)
+
+    v1 = APIRouter(prefix="/v1", dependencies=[Depends(require_auth)])
+
+    @v1.get("/runs")
+    def list_runs(
+        user_id: str = Depends(require_auth),
+        db: Database = Depends(get_db),
+    ):
+        with db.connect() as conn:
+            rows = conn.execute(
+                "SELECT run_id, request_text, status, terminal_reason, created_at, updated_at FROM runs WHERE user_id = ? ORDER BY created_at DESC LIMIT 50",
+                (user_id,),
+            ).fetchall()
+        return {"runs": [dict(r) for r in rows]}
+
+    @v1.post("/runs", status_code=status.HTTP_202_ACCEPTED)
+    def create_run(
+        body: CreateRunRequest,
+        user_id: str = Depends(require_auth),
+        db: Database = Depends(get_db),
+        cfg: Settings = Depends(get_settings),
+    ):
+        enforce_user_quotas(db, user_id, cfg)
+        run_id = str(uuid.uuid4())
+        now = datetime.now(timezone.utc).isoformat()
+        with db.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                """
+                INSERT INTO runs (run_id, user_id, request_text, status, created_at, updated_at)
+                VALUES (?, ?, ?, 'queued', ?, ?)
+                """,
+                (run_id, user_id, body.request, now, now),
+            )
+            conn.execute("COMMIT")
+        return {"run_id": run_id, "status": "queued"}
+
+    @v1.get("/runs/{run_id}")
+    def get_run(
+        run_id: str,
+        user_id: str = Depends(require_auth),
+        db: Database = Depends(get_db),
+    ):
+        run = get_owned_run(db, run_id, user_id)
+        with db.connect() as conn:
+            appr = conn.execute(
+                "SELECT approval_id, execution_id, artifact_manifest_sha256, nonce, status, expires_at FROM approvals WHERE run_id = ? ORDER BY created_at DESC LIMIT 1",
+                (run_id,),
+            ).fetchone()
+            pub = conn.execute(
+                "SELECT job_id, repo_name, integration_id, github_username, visibility, status, repo_url, error FROM publish_jobs WHERE run_id = ? ORDER BY created_at DESC LIMIT 1",
+                (run_id,),
+            ).fetchone()
+            exe = conn.execute(
+                "SELECT execution_id, exit_class, duration_ms FROM executions WHERE run_id = ? ORDER BY created_at DESC LIMIT 1",
+                (run_id,),
+            ).fetchone()
+        run["approval"] = dict(appr) if appr else None
+        run["publish_job"] = dict(pub) if pub else None
+        run["execution"] = dict(exe) if exe else None
+        return run
+
+    @v1.delete("/runs/{run_id}")
+    def delete_run(
+        run_id: str,
+        user_id: str = Depends(require_auth),
+        db: Database = Depends(get_db),
+    ):
+        get_owned_run(db, run_id, user_id)
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with db.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("DELETE FROM publish_jobs WHERE run_id = ?", (run_id,))
+            conn.execute("DELETE FROM approvals WHERE run_id = ?", (run_id,))
+            conn.execute("DELETE FROM artifact_versions WHERE run_id = ?", (run_id,))
+            conn.execute("DELETE FROM executions WHERE run_id = ?", (run_id,))
+            conn.execute("DELETE FROM model_calls WHERE run_id = ?", (run_id,))
+            conn.execute("DELETE FROM runs WHERE run_id = ? AND user_id = ?", (run_id, user_id))
+            conn.execute(
+                "INSERT INTO audit_events (event_id, run_id, user_id, event_type, payload_json, created_at) VALUES (?, ?, ?, 'run.deleted', '{}', ?)",
+                (str(uuid.uuid4()), run_id, user_id, now_iso),
+            )
+            conn.execute("COMMIT")
+        return {"status": "deleted", "run_id": run_id}
+
+    @v1.post("/runs/{run_id}/approve")
+    def approve_run(
+        run_id: str,
+        body: DecisionRequest,
+        user_id: str = Depends(require_auth),
+        db: Database = Depends(get_db),
+    ):
+        get_owned_run(db, run_id, user_id)
+        svc = ApprovalService(db)
+        try:
+            rec = svc.decide(
+                approval_id=body.approval_id,
+                decision="approved",
+                artifact_manifest_sha256=body.artifact_manifest_sha256,
+                execution_id=body.execution_id,
+                nonce=body.nonce,
+                repo_name=body.repo_name,
+                user_id=user_id,
+            )
+        except ApprovalConflictError as exc:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+        return {"run_id": run_id, "status": rec.status, "approval_id": rec.approval_id}
+
+    @v1.post("/runs/{run_id}/reject")
+    def reject_run(
+        run_id: str,
+        body: DecisionRequest,
+        user_id: str = Depends(require_auth),
+        db: Database = Depends(get_db),
+    ):
+        get_owned_run(db, run_id, user_id)
+        svc = ApprovalService(db)
+        try:
+            rec = svc.decide(
+                approval_id=body.approval_id,
+                decision="rejected",
+                artifact_manifest_sha256=body.artifact_manifest_sha256,
+                execution_id=body.execution_id,
+                nonce=body.nonce,
+                user_id=user_id,
+            )
+        except ApprovalConflictError as exc:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+        return {"run_id": run_id, "status": rec.status, "approval_id": rec.approval_id}
+
+    @v1.get("/runs/{run_id}/artifact")
+    def get_run_artifact(
+        run_id: str,
+        user_id: str = Depends(require_auth),
+        db: Database = Depends(get_db),
+        cfg: Settings = Depends(get_settings),
+    ):
+        get_owned_run(db, run_id, user_id)
+        with db.connect() as conn:
+            row = conn.execute(
+                "SELECT artifact_id, manifest_sha256, files_json, storage_path, created_at FROM artifact_versions WHERE run_id = ? ORDER BY created_at DESC LIMIT 1",
+                (run_id,),
+            ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Artifact not found")
+        data = dict(row)
+        svc = ArtifactService(db, artifacts_root=cfg.artifacts_dir)
+        try:
+            raw_files = svc.load_and_verify(row["storage_path"], row["manifest_sha256"])
+            data["files"] = {k: v.decode("utf-8", errors="replace") for k, v in raw_files.items()}
+        except ArtifactTamperError as exc:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+        return data
+
+    @v1.get("/runs/{run_id}/events")
+    def get_run_events(
+        run_id: str,
+        user_id: str = Depends(require_auth),
+        db: Database = Depends(get_db),
+    ):
+        get_owned_run(db, run_id, user_id)
+        with db.connect() as conn:
+            rows = conn.execute(
+                "SELECT event_id, event_type, payload_json, created_at FROM audit_events WHERE run_id = ? ORDER BY created_at ASC",
+                (run_id,),
+            ).fetchall()
+        return {"run_id": run_id, "events": [dict(r) for r in rows]}
+
+    @v1.post("/runs/{run_id}/publish/retry")
+    def retry_publish(
+        run_id: str,
+        user_id: str = Depends(require_auth),
+        db: Database = Depends(get_db),
+    ):
+        get_owned_run(db, run_id, user_id)
+        now = datetime.now(timezone.utc).isoformat()
+        with db.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            cur = conn.execute(
+                "UPDATE publish_jobs SET status = 'pending', error = NULL, updated_at = ? WHERE run_id = ? AND status = 'failed'",
+                (now, run_id),
+            )
+            conn.execute("COMMIT")
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="No failed publish job to retry")
+        return {"run_id": run_id, "status": "pending"}
+
+    @v1.get("/integrations/github")
+    def list_github_integrations(
+        user_id: str = Depends(require_auth),
+        db: Database = Depends(get_db),
+    ):
+        with db.connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT id, provider, github_username, connected_at
+                FROM user_integrations
+                WHERE user_id = ? AND provider = 'github' AND revoked_at IS NULL
+                ORDER BY connected_at DESC
+                """,
+                (user_id,),
+            ).fetchall()
+        return {
+            "integrations": [
+                {
+                    "id": str(r["id"]),
+                    "provider": r["provider"],
+                    "github_username": r["github_username"],
+                    "connected": True,
+                    "connected_at": r["connected_at"],
+                }
+                for r in rows
+            ]
+        }
+
+    @v1.delete("/integrations/github/{integration_id}")
+    def disconnect_github_integration(
+        integration_id: str,
+        user_id: str = Depends(require_auth),
+        db: Database = Depends(get_db),
+    ):
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with db.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            cur = conn.execute(
+                "UPDATE user_integrations SET revoked_at = ?, updated_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL",
+                (now_iso, now_iso, integration_id, user_id),
+            )
+            if cur.rowcount == 0:
+                conn.execute("COMMIT")
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Integration not found")
+            conn.execute(
+                "INSERT INTO audit_events (event_id, run_id, user_id, event_type, payload_json, created_at) VALUES (?, NULL, ?, 'github.integration.disconnected', ?, ?)",
+                (str(uuid.uuid4()), user_id, json.dumps({"integration_id": integration_id}), now_iso),
+            )
+            conn.execute("COMMIT")
+        return {"status": "disconnected", "integration_id": integration_id}
+
+    @v1.post("/runs/{run_id}/publish/confirm")
+    def confirm_publish(
+        run_id: str,
+        body: PublishConfirmRequest,
+        user_id: str = Depends(require_auth),
+        db: Database = Depends(get_db),
+    ):
+        get_owned_run(db, run_id, user_id)
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with db.connect() as conn:
+            appr = conn.execute(
+                "SELECT approval_id, artifact_manifest_sha256, status FROM approvals WHERE run_id = ? ORDER BY created_at DESC LIMIT 1",
+                (run_id,),
+            ).fetchone()
+            if appr is None or appr["status"] != "approved":
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Run must be approved before publishing")
+
+            integ = conn.execute(
+                "SELECT id, github_username FROM user_integrations WHERE id = ? AND user_id = ? AND provider = 'github' AND revoked_at IS NULL",
+                (body.integration_id, user_id),
+            ).fetchone()
+            if integ is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="GitHub integration not found or revoked")
+
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                """
+                UPDATE publish_jobs
+                SET integration_id = ?, github_username = ?, repo_name = ?, visibility = ?, status = 'pending', error = NULL, updated_at = ?
+                WHERE run_id = ? AND approval_id = ?
+                """,
+                (str(integ["id"]), integ["github_username"], body.repo_name, body.visibility, now_iso, run_id, appr["approval_id"]),
+            )
+            conn.execute(
+                "INSERT INTO audit_events (event_id, run_id, user_id, event_type, payload_json, created_at) VALUES (?, ?, ?, 'github.publish.confirmed', ?, ?)",
+                (
+                    str(uuid.uuid4()),
+                    run_id,
+                    user_id,
+                    json.dumps({"integration_id": str(integ["id"]), "github_username": integ["github_username"], "repo_name": body.repo_name, "visibility": body.visibility}),
+                    now_iso,
+                ),
+            )
+            conn.execute("COMMIT")
+        return {"run_id": run_id, "status": "pending", "github_username": integ["github_username"], "repo_name": body.repo_name}
+
+    app.include_router(v1)
+    return app

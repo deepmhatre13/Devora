@@ -1,0 +1,8 @@
+references/
+.git/
+.pytest_cache/
+__pycache__/
+*.db
+artifacts/
+ui/node_modules/
+ui/.next/

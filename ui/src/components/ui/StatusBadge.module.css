@@ -1,0 +1,33 @@
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.neutral { background: var(--surface-muted); color: var(--text-secondary); }
+.neutral_dark { background: var(--surface-muted); color: var(--text); border-color: var(--border-control); }
+.active { background: var(--surface-mint); color: var(--text-forest); border-color: var(--brand-primary); }
+.warning { background: var(--warning-bg); color: var(--warning-text); border-color: #FCD34D; }
+.forest { background: var(--surface-mint-strong); color: var(--text-forest); border-color: var(--brand-forest); }
+.emerald { background: var(--surface-mint); color: var(--text-forest); border-color: var(--brand-emerald); }
+.published { background: var(--brand-forest); color: #FFFFFF; border-color: var(--brand-forest); }
+.error { background: var(--error-bg); color: var(--error); border-color: #FCA5A5; }
+
+.spin {
+  animation: devora-spin 1s linear infinite;
+}
+
+@keyframes devora-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin { animation: none; }
+}

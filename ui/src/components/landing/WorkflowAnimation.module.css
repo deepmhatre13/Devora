@@ -1,0 +1,129 @@
+.wrapper {
+  max-width: 1120px;
+  margin: 0 auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  background: var(--bg);
+  padding: 20px;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+
+.caption {
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.desktopStage {
+  display: grid;
+  grid-template-columns: 180px 1fr 200px 160px;
+  gap: 16px;
+  align-items: center;
+  min-height: 220px;
+}
+
+.node {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  padding: 12px;
+  background: var(--bg);
+  opacity: 0.6;
+  transition: opacity var(--dur-med) var(--ease-standard), border-color var(--dur-med) var(--ease-standard), background-color var(--dur-med) var(--ease-standard);
+}
+
+.nodeActive {
+  opacity: 1;
+  border-color: var(--brand-primary);
+  background: var(--surface-mint);
+}
+
+.pipelineCore {
+  border: 1px solid var(--brand-forest);
+  border-radius: var(--radius-panel);
+  padding: 16px;
+  background: var(--brand-forest);
+  color: #FFFFFF;
+}
+
+.subNodes {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.subNode {
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: var(--radius-control);
+  padding: 6px 8px;
+  font-size: 12px;
+  color: #FFFFFF;
+}
+
+.subNodeActive {
+  background: var(--brand-emerald);
+  color: var(--brand-dark);
+  border-color: var(--brand-emerald);
+  font-weight: 600;
+}
+
+.chip {
+  display: inline-block;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--surface-mint-strong);
+  color: var(--text-forest);
+  margin-top: 6px;
+}
+
+.rail {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  justify-content: center;
+}
+
+.railBtn {
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.railBtnActive {
+  background: var(--surface-mint-strong);
+  border-color: var(--brand-forest);
+  color: var(--text-forest);
+  font-weight: 600;
+}
+
+.mobileStage {
+  display: none;
+}
+
+@media (max-width: 720px) {
+  .desktopStage {
+    display: none;
+  }
+  .mobileStage {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+}

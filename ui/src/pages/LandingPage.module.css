@@ -1,0 +1,136 @@
+.nav {
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.navInner {
+  max-width: 1160px;
+  margin: 0 auto;
+  padding: 20px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.navLinks {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.navActions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.hero {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 64px 20px 40px;
+  text-align: center;
+}
+
+.heroTitle {
+  margin: 0 0 16px;
+  font-size: clamp(36px, 5vw, 58px);
+  font-weight: 600;
+  line-height: 1.12;
+  letter-spacing: -0.03em;
+  color: var(--text);
+  text-wrap: balance;
+}
+
+.heroSub {
+  margin: 0 0 24px;
+  font-size: 17px;
+  color: var(--text-secondary);
+  line-height: 1.55;
+}
+
+.heroCtas {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.markers {
+  margin-top: 20px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.section {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 56px 20px;
+  scroll-margin-top: 24px;
+}
+
+.sectionTitle {
+  margin: 0 0 12px;
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+.twoLane {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 20px;
+  margin-top: 24px;
+}
+
+.lane {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  padding: 20px;
+  background: var(--surface-muted);
+}
+
+.ruledList {
+  border-top: 1px solid var(--border);
+  margin-top: 20px;
+}
+
+.ruledRow {
+  display: grid;
+  grid-template-columns: 260px 1fr;
+  gap: 16px;
+  padding: 16px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.darkBand {
+  background: var(--surface-dark);
+  color: var(--text-on-dark);
+  padding: 56px 20px;
+}
+
+.darkInner {
+  max-width: 1120px;
+  margin: 0 auto;
+}
+
+.footer {
+  border-top: 1px solid var(--border);
+  padding: 28px 20px;
+  max-width: 1120px;
+  margin: 0 auto;
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+@media (max-width: 720px) {
+  .navLinks { display: none; }
+  .twoLane { grid-template-columns: 1fr; }
+  .ruledRow { grid-template-columns: 1fr; gap: 6px; }
+}

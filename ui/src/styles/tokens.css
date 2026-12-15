@@ -1,0 +1,48 @@
+:root {
+  /* Brand tokens */
+  --brand-primary: #16A34A;
+  --brand-forest: #14532D;
+  --brand-dark: #0B1F14;
+  --brand-emerald: #10B981;
+  --brand-mint-soft: #DCFCE7;
+  --brand-mint-pale: #F0FDF4;
+
+  /* Semantic surfaces & text (WCAG AA verified) */
+  --bg: #FFFFFF;
+  --surface-muted: #F7FAF8;
+  --surface-mint: #F0FDF4;
+  --surface-mint-strong: #DCFCE7;
+  --surface-dark: #0B1F14;
+
+  --text: #14251B;
+  --text-secondary: #5E6D64;
+  --text-on-primary: #0B1F14;
+  --text-on-dark: #FFFFFF;
+  --text-forest: #14532D;
+
+  --border: #E2EAE4;
+  --border-control: #8EA096;
+
+  --error: #DC2626;
+  --error-bg: #FEF2F2;
+  --warning-icon: #D97706;
+  --warning-text: #92400E;
+  --warning-bg: #FFFBEB;
+
+  /* Radii & spacing */
+  --radius-control: 6px;
+  --radius-panel: 8px;
+
+  /* Shadows (only popovers, menus, modals) */
+  --shadow-overlay: 0 10px 30px rgba(11, 31, 20, 0.12), 0 1px 4px rgba(11, 31, 20, 0.08);
+
+  /* Typography */
+  --font-sans: "Geist", "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono", "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Motion */
+  --ease-standard: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --dur-fast: 120ms;
+  --dur-med: 180ms;
+  --dur-slow: 240ms;
+}

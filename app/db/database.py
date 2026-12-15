@@ -1,0 +1,188 @@
+from __future__ import annotations
+
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Iterator
+
+SCHEMA_SQL = """
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+
+CREATE TABLE IF NOT EXISTS users (
+    user_id TEXT PRIMARY KEY,
+    full_name TEXT NOT NULL DEFAULT '',
+    email TEXT UNIQUE NOT NULL,
+    password_hash TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS api_keys (
+    key_id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(user_id),
+    key_hash TEXT UNIQUE NOT NULL,
+    revoked INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+    session_id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(user_id),
+    csrf_token TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS runs (
+    run_id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(user_id),
+    request_text TEXT NOT NULL,
+    status TEXT NOT NULL,
+    worker_id TEXT,
+    lease_expires_at TEXT,
+    terminal_reason TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS artifact_versions (
+    artifact_id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    manifest_sha256 TEXT NOT NULL,
+    files_json TEXT NOT NULL,
+    storage_path TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS approvals (
+    approval_id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    execution_id TEXT NOT NULL,
+    artifact_manifest_sha256 TEXT NOT NULL,
+    user_id TEXT,
+    nonce TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'approved', 'rejected', 'expired')),
+    expires_at TEXT NOT NULL,
+    decided_at TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS publish_jobs (
+    job_id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    approval_id TEXT NOT NULL REFERENCES approvals(approval_id),
+    artifact_manifest_sha256 TEXT NOT NULL,
+    repo_name TEXT NOT NULL,
+    integration_id TEXT,
+    github_username TEXT,
+    visibility TEXT NOT NULL DEFAULT 'private',
+    status TEXT NOT NULL CHECK (status IN ('pending', 'in_progress', 'done', 'failed')),
+    repo_url TEXT,
+    error TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE (run_id, artifact_manifest_sha256)
+);
+
+CREATE TABLE IF NOT EXISTS audit_events (
+    event_id TEXT PRIMARY KEY,
+    run_id TEXT,
+    user_id TEXT,
+    event_type TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS executions (
+    execution_id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    artifact_manifest_sha256 TEXT NOT NULL,
+    exit_class TEXT NOT NULL,
+    duration_ms INTEGER NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS model_calls (
+    call_id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    model_id TEXT NOT NULL,
+    tokens_in INTEGER NOT NULL DEFAULT 0,
+    tokens_out INTEGER NOT NULL DEFAULT 0,
+    latency_ms INTEGER NOT NULL DEFAULT 0,
+    outcome TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS user_integrations (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(user_id),
+    provider TEXT NOT NULL,
+    provider_user_id TEXT NOT NULL,
+    github_username TEXT NOT NULL,
+    encrypted_access_token TEXT NOT NULL,
+    scopes TEXT,
+    connected_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    revoked_at TEXT
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_user_integrations_unique
+    ON user_integrations(user_id, provider, provider_user_id);
+
+CREATE INDEX IF NOT EXISTS idx_user_integrations_user
+    ON user_integrations(user_id, provider);
+
+CREATE TABLE IF NOT EXISTS oauth_states (
+    state TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(user_id),
+    provider TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    consumed_at TEXT,
+    created_at TEXT NOT NULL
+);
+"""
+
+
+class Database:
+    """Minimal SQLite application database for P0.2+."""
+
+    def __init__(self, db_path: str | Path = "devora.db"):
+        self.db_path = str(db_path)
+
+    def init_schema(self) -> None:
+        with self.connect() as conn:
+            conn.executescript(SCHEMA_SQL)
+            existing_cols = {
+                row["name"] for row in conn.execute("PRAGMA table_info(users)").fetchall()
+            }
+            for col, ddl in (
+                ("full_name", "ALTER TABLE users ADD COLUMN full_name TEXT NOT NULL DEFAULT ''"),
+                ("password_hash", "ALTER TABLE users ADD COLUMN password_hash TEXT NOT NULL DEFAULT ''"),
+                ("status", "ALTER TABLE users ADD COLUMN status TEXT NOT NULL DEFAULT 'active'"),
+                ("updated_at", "ALTER TABLE users ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''"),
+            ):
+                if col not in existing_cols:
+                    conn.execute(ddl)
+
+            pub_cols = {
+                row["name"] for row in conn.execute("PRAGMA table_info(publish_jobs)").fetchall()
+            }
+            for col, ddl in (
+                ("integration_id", "ALTER TABLE publish_jobs ADD COLUMN integration_id TEXT"),
+                ("github_username", "ALTER TABLE publish_jobs ADD COLUMN github_username TEXT"),
+                ("visibility", "ALTER TABLE publish_jobs ADD COLUMN visibility TEXT NOT NULL DEFAULT 'private'"),
+            ):
+                if col not in pub_cols:
+                    conn.execute(ddl)
+
+    @contextmanager
+    def connect(self) -> Iterator[sqlite3.Connection]:
+        conn = sqlite3.connect(self.db_path, timeout=30.0, isolation_level=None)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA busy_timeout = 10000")
+        try:
+            yield conn
+        finally:
+            conn.close()
