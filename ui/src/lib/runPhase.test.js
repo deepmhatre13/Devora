@@ -5,6 +5,7 @@ import {
   RUN_PHASES,
   safeNextPath,
   sanitizeRepoName,
+  validateTargetSubdir,
 } from "./runPhase.js";
 
 describe("deriveRunPhase", () => {
@@ -90,5 +91,14 @@ describe("safeNextPath, sanitizeRepoName, isValidGitHubUrl", () => {
   it("validates GitHub URLs", () => {
     expect(isValidGitHubUrl("https://github.com/a/b")).toBe(true);
     expect(isValidGitHubUrl("javascript:alert(1)")).toBe(false);
+  });
+
+  it("validates target_subdir", () => {
+    expect(validateTargetSubdir("")).toBe("");
+    expect(validateTargetSubdir("tools/demo")).toBe("");
+    expect(validateTargetSubdir("/abs")).not.toBe("");
+    expect(validateTargetSubdir("../evil")).not.toBe("");
+    expect(validateTargetSubdir("a\\b")).not.toBe("");
+    expect(validateTargetSubdir("C:evil")).not.toBe("");
   });
 });

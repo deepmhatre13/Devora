@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import xml.etree.ElementTree as ET
 from typing import List
+
+from pydantic import BaseModel, Field
 
 from app.domain.models import (
     ErrorClass,
@@ -77,4 +80,52 @@ def classify_execution_error(result: ExecutionResult) -> ErrorReport:
         error_class=err_cls,
         signature=signature,
         truncated_traceback=truncated,
+    )
+
+
+class TestCaseResult(BaseModel):
+    name: str
+    status: str  # "passed", "failed", "error", "skipped"
+    message: str = ""
+
+
+class TestReport(BaseModel):
+    total: int = 0
+    passed: int = 0
+    failed: int = 0
+    errors: int = 0
+    cases: List[TestCaseResult] = Field(default_factory=list)
+
+
+def parse_junit_xml(xml_text: str) -> TestReport:
+    """Parse pytest JUnit XML output into a structured TestReport."""
+    if not xml_text or not xml_text.strip():
+        return TestReport()
+    root = ET.fromstring(xml_text)
+    cases: List[TestCaseResult] = []
+    passed = failed = errors = 0
+
+    for tc in root.iter("testcase"):
+        name = tc.attrib.get("name", "unknown")
+        failure = tc.find("failure")
+        error = tc.find("error")
+        skipped = tc.find("skipped")
+        if failure is not None:
+            failed += 1
+            cases.append(TestCaseResult(name=name, status="failed", message=(failure.attrib.get("message") or failure.text or "")[:500]))
+        elif error is not None:
+            errors += 1
+            cases.append(TestCaseResult(name=name, status="error", message=(error.attrib.get("message") or error.text or "")[:500]))
+        elif skipped is not None:
+            cases.append(TestCaseResult(name=name, status="skipped"))
+        else:
+            passed += 1
+            cases.append(TestCaseResult(name=name, status="passed"))
+
+    return TestReport(
+        total=len(cases),
+        passed=passed,
+        failed=failed,
+        errors=errors,
+        cases=cases,
     )

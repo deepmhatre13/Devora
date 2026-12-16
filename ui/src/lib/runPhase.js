@@ -50,7 +50,7 @@ export function deriveRunPhase(run, nowMs = Date.now()) {
   if (status === "failed") return RUN_PHASES.FAILED;
 
   if (pub) {
-    if (pub.status === "done" && isValidGitHubUrl(pub.repo_url)) {
+    if (pub.status === "done" && (isValidGitHubUrl(pub.repo_url) || isValidGitHubUrl(pub.pr_url))) {
       return RUN_PHASES.PUBLISHED;
     }
     if (pub.status === "failed") return RUN_PHASES.PUBLISH_FAILED;
@@ -108,4 +108,17 @@ export function isValidGitHubUrl(url) {
 
 export function isUuid(val) {
   return typeof val === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
+}
+
+export function validateTargetSubdir(raw) {
+  const val = (raw || "").trim();
+  if (!val) return "";
+  if (val.startsWith("/") || val.startsWith("\\")) return "Path must be relative";
+  if (val.includes("\\")) return "Use forward slashes (/)";
+  if (/^[a-zA-Z]:/.test(val)) return "Drive prefixes are not allowed";
+  const parts = val.split("/");
+  if (parts.some((p) => p === "" || p === "." || p === "..")) {
+    return "Path cannot contain empty segments or '..'";
+  }
+  return "";
 }

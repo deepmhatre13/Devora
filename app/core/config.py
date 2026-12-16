@@ -34,6 +34,9 @@ class Settings(BaseModel):
     github_oauth_client_secret: Optional[SecretStr] = None
     github_oauth_callback_url: str = Field(default="http://localhost:8003/v1/auth/github/callback")
     github_token_encryption_key: Optional[SecretStr] = None
+    google_oauth_client_id: Optional[str] = None
+    google_oauth_client_secret: Optional[SecretStr] = None
+    google_oauth_callback_url: str = Field(default="http://localhost:8003/v1/auth/google/callback")
     frontend_url: str = Field(default="http://localhost:5173")
 
     @classmethod
@@ -59,6 +62,11 @@ class Settings(BaseModel):
                 "GITHUB_OAUTH_CALLBACK_URL", "http://localhost:8003/v1/auth/github/callback"
             ),
             github_token_encryption_key=SecretStr(v) if (v := os.getenv("GITHUB_TOKEN_ENCRYPTION_KEY")) else None,
+            google_oauth_client_id=os.getenv("GOOGLE_OAUTH_CLIENT_ID") or None,
+            google_oauth_client_secret=SecretStr(v) if (v := os.getenv("GOOGLE_OAUTH_CLIENT_SECRET")) else None,
+            google_oauth_callback_url=os.getenv(
+                "GOOGLE_OAUTH_CALLBACK_URL", "http://localhost:8003/v1/auth/google/callback"
+            ),
             frontend_url=os.getenv("DEVORA_FRONTEND_URL", "http://localhost:5173"),
         )
 

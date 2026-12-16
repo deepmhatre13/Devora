@@ -4,6 +4,8 @@ import ast
 import sys
 from typing import Dict, List, Set
 
+from pydantic import BaseModel, Field
+
 from app.domain.models import GenerationArtifact, ValidationReport
 
 ALLOWED_PACKAGES: Dict[str, str] = {
@@ -84,4 +86,56 @@ def validate_artifact_static(
         syntax_ok=syntax_ok,
         imports_ok=imports_ok,
         issues=issues,
+    )
+
+
+class QualityGateResult(BaseModel):
+    gate_name: str
+    passed: bool
+    finding_count: int = 0
+    findings: List[str] = Field(default_factory=list)
+
+
+def run_ast_quality_checks(artifact: GenerationArtifact) -> QualityGateResult:
+    """
+    Deterministic AST quality gate on non-test Python files:
+    - Bare except:
+    - Mutable default arguments (list/dict/set literals)
+    - Missing docstrings or return/arg type hints on public functions
+    - print() calls in non-entrypoint library modules
+    """
+    findings: List[str] = []
+    for f in artifact.files:
+        if not f.path.endswith(".py"):
+            continue
+        try:
+            tree = ast.parse(f.content, filename=f.path)
+        except SyntaxError:
+            continue
+
+        is_entrypoint = f.path == artifact.entrypoint
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ExceptHandler) and node.type is None:
+                findings.append(f"{f.path}:{node.lineno}: bare except: is disallowed")
+            elif isinstance(node, ast.FunctionDef) and not node.name.startswith("_"):
+                if ast.get_docstring(node) is None:
+                    findings.append(f"{f.path}:{node.lineno}: public function {node.name!r} missing docstring")
+                if node.returns is None:
+                    findings.append(f"{f.path}:{node.lineno}: public function {node.name!r} missing return type hint")
+                for default in node.args.defaults:
+                    if isinstance(default, (ast.List, ast.Dict, ast.Set)):
+                        findings.append(f"{f.path}:{node.lineno}: mutable default argument in {node.name!r}")
+            elif (
+                not is_entrypoint
+                and isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "print"
+            ):
+                findings.append(f"{f.path}:{node.lineno}: print() in library module")
+
+    return QualityGateResult(
+        gate_name="ast_quality",
+        passed=len(findings) == 0,
+        finding_count=len(findings),
+        findings=findings,
     )

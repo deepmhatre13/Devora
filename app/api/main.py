@@ -92,16 +92,44 @@ class DecisionRequest(BaseModel):
 
 class PublishConfirmRequest(BaseModel):
     integration_id: str
-    repo_name: str = Field(min_length=1, max_length=100)
+    mode: Literal["new_repo", "pull_request"] = "new_repo"
+    repo_name: str = Field(default="", max_length=100)
     visibility: Literal["private", "public"] = "private"
+    repo_full_name: Optional[str] = None
+    base_branch: Optional[str] = None
+    target_subdir: str = ""
 
     @field_validator("repo_name")
     @classmethod
     def validate_repo_name(cls, v: str) -> str:
+        if not v:
+            return ""
         cleaned = re.sub(r"[^a-zA-Z0-9._-]", "-", v.strip()).strip("-")
         if not cleaned:
             raise ValueError("Invalid repository name")
         return cleaned
+
+    @field_validator("target_subdir")
+    @classmethod
+    def validate_subdir(cls, v: str) -> str:
+        cleaned = (v or "").strip().strip("/")
+        if not cleaned:
+            return ""
+        from app.services.sandbox import ArchiveValidationError, _validate_rel_path
+        try:
+            return _validate_rel_path(cleaned)
+        except ArchiveValidationError as exc:
+            raise ValueError(str(exc)) from exc
+
+    @model_validator(mode="after")
+    def validate_mode_fields(self) -> "PublishConfirmRequest":
+        if self.mode == "new_repo":
+            if not self.repo_name:
+                raise ValueError("repo_name is required for new_repo mode")
+        else:
+            if not self.repo_full_name or not re.match(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", self.repo_full_name):
+                raise ValueError("repo_full_name must match owner/name for pull_request mode")
+        return self
 
 
 def create_app(settings: Optional[Settings] = None) -> FastAPI:
@@ -407,6 +435,107 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
 
         return RedirectResponse(url=f"{cfg.frontend_url}?github=connected", status_code=302)
 
+    @app.get("/v1/auth/google/login")
+    def google_oauth_login(
+        db: Database = Depends(get_db),
+        cfg: Settings = Depends(get_settings),
+    ):
+        if not cfg.google_oauth_client_id or not cfg.google_oauth_client_secret:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Google OAuth is not configured on the server",
+            )
+        state = secrets.token_urlsafe(32)
+        now = datetime.now(timezone.utc)
+        expires_at = (now + timedelta(minutes=10)).isoformat()
+        with db.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "INSERT INTO oauth_states (state, user_id, provider, expires_at, created_at) VALUES (?, NULL, 'google', ?, ?)",
+                (state, expires_at, now.isoformat()),
+            )
+            conn.execute("COMMIT")
+
+        params = urlencode(
+            {
+                "client_id": cfg.google_oauth_client_id,
+                "redirect_uri": cfg.google_oauth_callback_url,
+                "response_type": "code",
+                "scope": "openid email profile",
+                "state": state,
+            }
+        )
+        return RedirectResponse(url=f"https://accounts.google.com/o/oauth2/v2/auth?{params}", status_code=302)
+
+    @app.get("/v1/auth/google/callback")
+    def google_oauth_callback(
+        code: Optional[str] = None,
+        state: Optional[str] = None,
+        error: Optional[str] = None,
+        db: Database = Depends(get_db),
+        cfg: Settings = Depends(get_settings),
+    ):
+        if error or not code or not state:
+            return RedirectResponse(url=f"{cfg.frontend_url}/login?google_error=oauth_denied", status_code=302)
+
+        now = datetime.now(timezone.utc)
+        now_iso = now.isoformat()
+        with db.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute(
+                "SELECT expires_at, consumed_at FROM oauth_states WHERE state = ? AND provider = 'google'",
+                (state,),
+            ).fetchone()
+            if row is None or row["consumed_at"] is not None or row["expires_at"] <= now_iso:
+                conn.execute("COMMIT")
+                return RedirectResponse(url=f"{cfg.frontend_url}/login?google_error=invalid_state", status_code=302)
+            conn.execute("UPDATE oauth_states SET consumed_at = ? WHERE state = ?", (now_iso, state))
+            conn.execute("COMMIT")
+
+        try:
+            token_res = requests.post(
+                "https://oauth2.googleapis.com/token",
+                data={
+                    "client_id": cfg.google_oauth_client_id,
+                    "client_secret": cfg.google_oauth_client_secret.get_secret_value(),
+                    "code": code,
+                    "grant_type": "authorization_code",
+                    "redirect_uri": cfg.google_oauth_callback_url,
+                },
+                timeout=10,
+            )
+            access_token = token_res.json().get("access_token")
+            if not access_token:
+                raise ValueError("Missing access_token")
+
+            userinfo = requests.get(
+                "https://www.googleapis.com/oauth2/v3/userinfo",
+                headers={"Authorization": f"Bearer {access_token}"},
+                timeout=10,
+            ).json()
+            email = normalize_email(str(userinfo["email"]))
+            full_name = str(userinfo.get("name") or email.split("@")[0])[:120]
+        except Exception:
+            return RedirectResponse(url=f"{cfg.frontend_url}/login?google_error=exchange_failed", status_code=302)
+
+        with db.connect() as conn:
+            u = conn.execute("SELECT user_id FROM users WHERE email = ?", (email,)).fetchone()
+            if u:
+                user_id = str(u["user_id"])
+            else:
+                user_id = str(uuid.uuid4())
+                conn.execute("BEGIN IMMEDIATE")
+                conn.execute(
+                    "INSERT INTO users (user_id, full_name, email, password_hash, status, created_at, updated_at) VALUES (?, ?, ?, '', 'active', ?, ?)",
+                    (user_id, full_name, email, now_iso, now_iso),
+                )
+                conn.execute("COMMIT")
+
+        session_id, _ = create_browser_session(db, user_id)
+        resp = RedirectResponse(url=f"{cfg.frontend_url}/app", status_code=302)
+        _set_session_cookie(resp, session_id)
+        return resp
+
     v1 = APIRouter(prefix="/v1", dependencies=[Depends(require_auth)])
 
     @v1.get("/runs")
@@ -456,7 +585,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
                 (run_id,),
             ).fetchone()
             pub = conn.execute(
-                "SELECT job_id, repo_name, integration_id, github_username, visibility, status, repo_url, error FROM publish_jobs WHERE run_id = ? ORDER BY created_at DESC LIMIT 1",
+                "SELECT job_id, repo_name, mode, repo_full_name, base_branch, target_subdir, branch_name, pr_url, pr_number, integration_id, github_username, visibility, status, repo_url, error FROM publish_jobs WHERE run_id = ? ORDER BY created_at DESC LIMIT 1",
                 (run_id,),
             ).fetchone()
             exe = conn.execute(
@@ -644,6 +773,32 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             conn.execute("COMMIT")
         return {"status": "disconnected", "integration_id": integration_id}
 
+    @v1.get("/integrations/github/{integration_id}/repos")
+    def list_github_repos(
+        integration_id: str,
+        user_id: str = Depends(require_auth),
+        db: Database = Depends(get_db),
+        cfg: Settings = Depends(get_settings),
+    ):
+        from app.services.publishing import PyGithubClient
+
+        with db.connect() as conn:
+            integ = conn.execute(
+                "SELECT encrypted_access_token FROM user_integrations WHERE id = ? AND user_id = ? AND provider = 'github' AND revoked_at IS NULL",
+                (integration_id, user_id),
+            ).fetchone()
+        if integ is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="GitHub integration not found")
+        try:
+            crypto = TokenCrypto(
+                cfg.github_token_encryption_key.get_secret_value() if cfg.github_token_encryption_key else None
+            )
+            token = crypto.decrypt(integ["encrypted_access_token"])
+        except TokenCryptoError as exc:
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(exc))
+        repos = PyGithubClient(token).list_pushable_repos(limit=100)
+        return {"repos": repos}
+
     @v1.post("/runs/{run_id}/publish/confirm")
     def confirm_publish(
         run_id: str,
@@ -668,27 +823,42 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             if integ is None:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="GitHub integration not found or revoked")
 
+            event_type = "github.publish.pr.confirmed" if body.mode == "pull_request" else "github.publish.confirmed"
             conn.execute("BEGIN IMMEDIATE")
             conn.execute(
                 """
                 UPDATE publish_jobs
-                SET integration_id = ?, github_username = ?, repo_name = ?, visibility = ?, status = 'pending', error = NULL, updated_at = ?
+                SET integration_id = ?, github_username = ?, mode = ?, repo_name = ?, repo_full_name = ?,
+                    base_branch = ?, target_subdir = ?, visibility = ?, status = 'pending', error = NULL, updated_at = ?
                 WHERE run_id = ? AND approval_id = ?
                 """,
-                (str(integ["id"]), integ["github_username"], body.repo_name, body.visibility, now_iso, run_id, appr["approval_id"]),
+                (
+                    str(integ["id"]),
+                    integ["github_username"],
+                    body.mode,
+                    body.repo_name or (body.repo_full_name or ""),
+                    body.repo_full_name,
+                    body.base_branch,
+                    body.target_subdir,
+                    body.visibility,
+                    now_iso,
+                    run_id,
+                    appr["approval_id"],
+                ),
             )
             conn.execute(
-                "INSERT INTO audit_events (event_id, run_id, user_id, event_type, payload_json, created_at) VALUES (?, ?, ?, 'github.publish.confirmed', ?, ?)",
+                "INSERT INTO audit_events (event_id, run_id, user_id, event_type, payload_json, created_at) VALUES (?, ?, ?, ?, ?, ?)",
                 (
                     str(uuid.uuid4()),
                     run_id,
                     user_id,
-                    json.dumps({"integration_id": str(integ["id"]), "github_username": integ["github_username"], "repo_name": body.repo_name, "visibility": body.visibility}),
+                    event_type,
+                    json.dumps({"integration_id": str(integ["id"]), "github_username": integ["github_username"], "mode": body.mode, "repo_name": body.repo_name or body.repo_full_name}),
                     now_iso,
                 ),
             )
             conn.execute("COMMIT")
-        return {"run_id": run_id, "status": "pending", "github_username": integ["github_username"], "repo_name": body.repo_name}
+        return {"run_id": run_id, "status": "pending", "mode": body.mode, "github_username": integ["github_username"], "repo_name": body.repo_name or body.repo_full_name}
 
     app.include_router(v1)
     return app

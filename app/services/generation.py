@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Optional
+from typing import Dict, Optional
 
 from pydantic import ValidationError
 
@@ -53,3 +53,33 @@ def parse_generation_artifact(
         return GenerationArtifact.model_validate(data)
     except ValidationError as exc:
         raise ArtifactFormatError(f"Artifact schema validation failed: {exc}") from exc
+
+
+_DELIM_BLOCK_RE = re.compile(r"===FILE:\s*([^\n=]+?)===\r?\n(.*?)\r?\n===END===", re.DOTALL)
+
+
+def parse_delimited_files(raw_text: str) -> Dict[str, str]:
+    """Parse ===FILE: path=== ... ===END=== blocks, detecting unclosed/truncated blocks."""
+    text = (raw_text or "").strip()
+    if not text:
+        raise ArtifactFormatError("Empty model response")
+
+    matches = list(_DELIM_BLOCK_RE.finditer(text))
+    if not matches:
+        if "===FILE:" in text:
+            raise ArtifactFormatError("Truncated ===FILE: block (missing ===END===)")
+        raise ArtifactFormatError("No ===FILE: ... ===END=== blocks found")
+
+    # Check for trailing unclosed ===FILE: block
+    last_end = matches[-1].end()
+    if "===FILE:" in text[last_end:]:
+        raise ArtifactFormatError("Truncated trailing ===FILE: block (missing ===END===)")
+
+    files: Dict[str, str] = {}
+    for m in matches:
+        path = m.group(1).strip()
+        content = m.group(2)
+        if not path:
+            raise ArtifactFormatError("Empty file path in ===FILE: block")
+        files[path] = content
+    return files

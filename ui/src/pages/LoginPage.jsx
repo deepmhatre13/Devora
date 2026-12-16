@@ -33,6 +33,21 @@ export default function LoginPage() {
     }
   }
 
+  async function handleGoogleLogin() {
+    setError("");
+    try {
+      const probe = await fetch("/v1/auth/google/login", { redirect: "manual" });
+      if (probe.status === 503) {
+        const data = await probe.json().catch(() => ({}));
+        setError(data.detail || "Google OAuth is not configured on the server.");
+        return;
+      }
+      window.location.href = "/v1/auth/google/login";
+    } catch {
+      window.location.href = "/v1/auth/google/login";
+    }
+  }
+
   return (
     <div className={styles.page}>
       <main id="main-content" className={styles.formSide}>
@@ -94,6 +109,15 @@ export default function LoginPage() {
             {submitting ? "Signing in..." : "Sign in"}
           </Button>
         </form>
+
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={handleGoogleLogin}
+          style={{ width: "100%", marginTop: "10px" }}
+        >
+          Continue with Google
+        </Button>
 
         <p style={{ marginTop: "18px", fontSize: "13px", color: "var(--text-secondary)" }}>
           New to Devora? <Link to={`/register?next=${encodeURIComponent(nextPath)}`}>Create an account</Link>

@@ -180,6 +180,7 @@ Frontend runs at `http://localhost:5173`.
 | `POST` | `/v1/auth/logout` | Revoke session | Session |
 | `GET` | `/v1/auth/github/login`, `/v1/auth/github/callback` | GitHub OAuth flow | Session / State |
 | `GET` | `/v1/integrations/github` | List connected GitHub accounts | Session / Key |
+| `GET` | `/v1/integrations/github/{id}/repos` | List pushable repositories (up to 100) | Session / Key |
 | `DELETE` | `/v1/integrations/github/{id}` | Disconnect GitHub account | Session + CSRF |
 | `GET` | `/v1/runs` | List latest 50 runs | Session / Key |
 | `POST` | `/v1/runs` | Create run (`202`) | Session + CSRF / Key |
@@ -189,6 +190,34 @@ Frontend runs at `http://localhost:5173`.
 | `GET` | `/v1/runs/{id}/events` | Run audit events | Owner |
 | `POST` | `/v1/runs/{id}/approve`, `/v1/runs/{id}/reject` | Hash/nonce-bound decision | Owner + CSRF |
 | `POST` | `/v1/runs/{id}/publish/confirm`, `/v1/runs/{id}/publish/retry` | Confirm or retry GitHub publish | Owner + CSRF |
+
+---
+
+## PR Publishing
+
+In addition to creating a new private repository (`mode: "new_repo"`), Devora supports opening a **Pull Request** against an existing repository (`mode: "pull_request"`).
+
+- **Required OAuth scope:** `repo` (required to create branches, commit trees, and open pull requests on private/public repositories).
+- **Safety checks:** Re-verifies the artifact SHA-256 and rescans for secrets; creates `devora/<run_id_prefix>-<short_hash>` without touching the base branch; aborts if the branch or any target file path already exists.
+
+---
+
+## Benchmarks
+
+Run the CLI benchmark against 40 stdlib-only prompts (`benchmarks/prompts.json`) using a temporary SQLite DB and artifacts directory:
+
+```powershell
+python -m benchmarks.run --limit 10 --out benchmarks/out
+```
+
+> **Cost warning:** Each prompt invokes the configured Gemini model (`DEVORA_MODEL_NAME`) up to `MAX_GENERATION_ATTEMPTS = 3` times.
+
+| Metric | Result |
+|---|---|
+| Overall success rate (95% Wilson CI) | Not yet run |
+| First-attempt success rate | Not yet run |
+| Recovered-by-repair rate | Not yet run |
+| Median / p95 wall-clock seconds | Not yet run |
 
 ---
 
@@ -216,7 +245,7 @@ npm run build
 ### Future Development
 - Executing generated `pytest` suites inside the sandbox and surfacing JUnit results.
 - PostgreSQL + Alembic migrations for multi-worker scale-out.
-- Additional language runtimes and PR-based publishing to existing repositories.
+- Additional language runtimes.
 
 ---
 

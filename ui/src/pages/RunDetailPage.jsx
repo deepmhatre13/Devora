@@ -11,6 +11,7 @@ import {
   isValidGitHubUrl,
   RUN_PHASES,
   sanitizeRepoName,
+  validateTargetSubdir,
 } from "../lib/runPhase.js";
 import { CodeViewer } from "../components/CodeViewer.jsx";
 import { FileExplorer } from "../components/FileExplorer.jsx";
@@ -93,7 +94,31 @@ export default function RunDetailPage() {
   const [actionError, setActionError] = useState("");
 
   const [selectedIntegrationId, setSelectedIntegrationId] = useState("");
+  const [publishMode, setPublishMode] = useState("new_repo");
   const [repoName, setRepoName] = useState("");
+  const [reposList, setReposList] = useState([]);
+  const [reposLoading, setReposLoading] = useState(false);
+  const [reposError, setReposError] = useState("");
+  const [selectedRepoFullName, setSelectedRepoFullName] = useState("");
+  const [baseBranch, setBaseBranch] = useState("");
+  const [targetSubdir, setTargetSubdir] = useState("");
+
+  useEffect(() => {
+    if (publishMode !== "pull_request" || !selectedIntegrationId) return;
+    setReposLoading(true);
+    setReposError("");
+    request(`/v1/integrations/github/${selectedIntegrationId}/repos`)
+      .then((data) => {
+        const list = data.repos || [];
+        setReposList(list);
+        if (list.length > 0 && !selectedRepoFullName) {
+          setSelectedRepoFullName(list[0].full_name);
+          setBaseBranch(list[0].default_branch || "main");
+        }
+      })
+      .catch((err) => setReposError(err.message || "Could not load repositories"))
+      .finally(() => setReposLoading(false));
+  }, [publishMode, selectedIntegrationId, request]);
 
   useEffect(() => {
     if (integrations.length === 1 && !selectedIntegrationId) {
@@ -192,14 +217,25 @@ export default function RunDetailPage() {
     setActionBusy(true);
     setActionError("");
     const cleanRepo = sanitizeRepoName(repoName) || `devora-${runId.slice(0, 8)}`;
+    const body =
+      publishMode === "pull_request"
+        ? {
+            integration_id: selectedIntegrationId,
+            mode: "pull_request",
+            repo_full_name: selectedRepoFullName,
+            base_branch: baseBranch || undefined,
+            target_subdir: targetSubdir.trim(),
+          }
+        : {
+            integration_id: selectedIntegrationId,
+            mode: "new_repo",
+            repo_name: cleanRepo,
+            visibility: "private",
+          };
     try {
       await request(`/v1/runs/${runId}/publish/confirm`, {
         method: "POST",
-        body: JSON.stringify({
-          integration_id: selectedIntegrationId,
-          repo_name: cleanRepo,
-          visibility: "private",
-        }),
+        body: JSON.stringify(body),
       });
       setConfirmModal(null);
       await refetch();
@@ -538,6 +574,14 @@ export default function RunDetailPage() {
           ) : (
             <div style={{ padding: "20px", border: "1px solid var(--border)", borderRadius: "var(--radius-panel)", maxWidth: "520px" }}>
               <h2 style={{ margin: "0 0 12px", fontSize: "16px" }}>Publish to GitHub</h2>
+              <div style={{ display: "flex", gap: "8px", marginBottom: "14px" }}>
+                <Button variant={publishMode === "new_repo" ? "forest" : "secondary"} size="sm" onClick={() => setPublishMode("new_repo")}>
+                  New private repo
+                </Button>
+                <Button variant={publishMode === "pull_request" ? "forest" : "secondary"} size="sm" onClick={() => setPublishMode("pull_request")}>
+                  Pull request to existing repo
+                </Button>
+              </div>
               <div style={{ display: "grid", gap: "12px" }}>
                 <div>
                   <label htmlFor="pub-account" style={{ display: "block", fontSize: "13px", fontWeight: 500, marginBottom: "4px" }}>
@@ -556,31 +600,95 @@ export default function RunDetailPage() {
                   </select>
                 </div>
 
-                <div>
-                  <label htmlFor="pub-repo" style={{ display: "block", fontSize: "13px", fontWeight: 500, marginBottom: "4px" }}>
-                    Repository name
-                  </label>
-                  <input
-                    id="pub-repo"
-                    type="text"
-                    maxLength={100}
-                    value={repoName}
-                    onChange={(e) => setRepoName(e.target.value)}
-                    placeholder={`devora-${runId.slice(0, 8)}`}
-                    style={{ width: "100%", minHeight: "38px", padding: "6px 10px", border: "1px solid var(--border-control)", borderRadius: "var(--radius-control)" }}
-                  />
-                  <div className="mono" style={{ fontSize: "11px", color: "var(--text-secondary)", marginTop: "4px" }}>
-                    Sanitized: {sanitizeRepoName(repoName) || `devora-${runId.slice(0, 8)}`}
-                  </div>
-                </div>
-
-                <div style={{ fontSize: "13px", color: "var(--text-secondary)" }}>
-                  Visibility: <strong>Private</strong> — Devora currently creates private repositories only.
-                </div>
+                {publishMode === "new_repo" ? (
+                  <>
+                    <div>
+                      <label htmlFor="pub-repo" style={{ display: "block", fontSize: "13px", fontWeight: 500, marginBottom: "4px" }}>
+                        Repository name
+                      </label>
+                      <input
+                        id="pub-repo"
+                        type="text"
+                        maxLength={100}
+                        value={repoName}
+                        onChange={(e) => setRepoName(e.target.value)}
+                        placeholder={`devora-${runId.slice(0, 8)}`}
+                        style={{ width: "100%", minHeight: "38px", padding: "6px 10px", border: "1px solid var(--border-control)", borderRadius: "var(--radius-control)" }}
+                      />
+                      <div className="mono" style={{ fontSize: "11px", color: "var(--text-secondary)", marginTop: "4px" }}>
+                        Sanitized: {sanitizeRepoName(repoName) || `devora-${runId.slice(0, 8)}`}
+                      </div>
+                    </div>
+                    <div style={{ fontSize: "13px", color: "var(--text-secondary)" }}>
+                      Visibility: <strong>Private</strong> — Devora currently creates private repositories only.
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div>
+                      <label htmlFor="pub-existing-repo" style={{ display: "block", fontSize: "13px", fontWeight: 500, marginBottom: "4px" }}>
+                        Target repository
+                      </label>
+                      {reposLoading ? (
+                        <div style={{ fontSize: "12px", color: "var(--text-secondary)" }}>Loading repositories...</div>
+                      ) : reposError ? (
+                        <div style={{ fontSize: "12px", color: "var(--error)" }}>{reposError}</div>
+                      ) : (
+                        <select
+                          id="pub-existing-repo"
+                          value={selectedRepoFullName}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setSelectedRepoFullName(val);
+                            const found = reposList.find((r) => r.full_name === val);
+                            if (found) setBaseBranch(found.default_branch || "main");
+                          }}
+                          style={{ width: "100%", minHeight: "38px", padding: "6px 10px", border: "1px solid var(--border-control)", borderRadius: "var(--radius-control)" }}
+                        >
+                          <option value="">Select repository</option>
+                          {reposList.map((r) => (
+                            <option key={r.full_name} value={r.full_name}>{r.full_name}</option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+                    <div>
+                      <label htmlFor="pub-base-branch" style={{ display: "block", fontSize: "13px", fontWeight: 500, marginBottom: "4px" }}>
+                        Base branch
+                      </label>
+                      <input
+                        id="pub-base-branch"
+                        type="text"
+                        value={baseBranch}
+                        onChange={(e) => setBaseBranch(e.target.value)}
+                        placeholder="main"
+                        style={{ width: "100%", minHeight: "38px", padding: "6px 10px", border: "1px solid var(--border-control)", borderRadius: "var(--radius-control)" }}
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="pub-subdir" style={{ display: "block", fontSize: "13px", fontWeight: 500, marginBottom: "4px" }}>
+                        Target folder (optional)
+                      </label>
+                      <input
+                        id="pub-subdir"
+                        type="text"
+                        value={targetSubdir}
+                        onChange={(e) => setTargetSubdir(e.target.value)}
+                        placeholder="e.g. tools/my-script"
+                        style={{ width: "100%", minHeight: "38px", padding: "6px 10px", border: "1px solid var(--border-control)", borderRadius: "var(--radius-control)" }}
+                      />
+                      {validateTargetSubdir(targetSubdir) && (
+                        <div style={{ fontSize: "12px", color: "var(--error)", marginTop: "4px" }}>
+                          {validateTargetSubdir(targetSubdir)}
+                        </div>
+                      )}
+                    </div>
+                  </>
+                )}
 
                 <Button
                   variant="primary"
-                  disabled={!selectedIntegrationId}
+                  disabled={!selectedIntegrationId || (publishMode === "pull_request" && (!selectedRepoFullName || Boolean(validateTargetSubdir(targetSubdir))))}
                   onClick={() => setConfirmModal("publish")}
                 >
                   Continue to confirm
@@ -671,14 +779,29 @@ export default function RunDetailPage() {
           </>
         }
       >
-        <p style={{ margin: "0 0 10px" }}>
-          Publish approved files to{" "}
-          <strong>@{integrations.find((i) => i.id === selectedIntegrationId)?.github_username}</strong> /{" "}
-          <code className="mono">{sanitizeRepoName(repoName) || `devora-${runId.slice(0, 8)}`}</code> (Private).
-        </p>
-        <p style={{ margin: 0, fontSize: "12px", color: "var(--warning-text)" }}>
-          If a repository with this name already exists in your account, Devora will add a commit to it.
-        </p>
+        {publishMode === "pull_request" ? (
+          <>
+            <p style={{ margin: "0 0 10px" }}>
+              Open a pull request on <strong>{selectedRepoFullName}</strong> from a new branch{" "}
+              <code className="mono">devora/{runId.slice(0, 8)}-…</code> using{" "}
+              <strong>@{integrations.find((i) => i.id === selectedIntegrationId)?.github_username}</strong>.
+            </p>
+            <p style={{ margin: 0, fontSize: "12px", color: "var(--text-secondary)" }}>
+              Nothing is pushed directly to the base branch ({baseBranch || "main"}).
+            </p>
+          </>
+        ) : (
+          <>
+            <p style={{ margin: "0 0 10px" }}>
+              Publish approved files to{" "}
+              <strong>@{integrations.find((i) => i.id === selectedIntegrationId)?.github_username}</strong> /{" "}
+              <code className="mono">{sanitizeRepoName(repoName) || `devora-${runId.slice(0, 8)}`}</code> (Private).
+            </p>
+            <p style={{ margin: 0, fontSize: "12px", color: "var(--warning-text)" }}>
+              If a repository with this name already exists in your account, Devora will add a commit to it.
+            </p>
+          </>
+        )}
       </Modal>
     </div>
   );

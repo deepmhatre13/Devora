@@ -75,6 +75,13 @@ CREATE TABLE IF NOT EXISTS publish_jobs (
     approval_id TEXT NOT NULL REFERENCES approvals(approval_id),
     artifact_manifest_sha256 TEXT NOT NULL,
     repo_name TEXT NOT NULL,
+    mode TEXT NOT NULL DEFAULT 'new_repo',
+    repo_full_name TEXT,
+    base_branch TEXT,
+    target_subdir TEXT,
+    branch_name TEXT,
+    pr_url TEXT,
+    pr_number INTEGER,
     integration_id TEXT,
     github_username TEXT,
     visibility TEXT NOT NULL DEFAULT 'private',
@@ -136,7 +143,7 @@ CREATE INDEX IF NOT EXISTS idx_user_integrations_user
 
 CREATE TABLE IF NOT EXISTS oauth_states (
     state TEXT PRIMARY KEY,
-    user_id TEXT NOT NULL REFERENCES users(user_id),
+    user_id TEXT REFERENCES users(user_id),
     provider TEXT NOT NULL,
     expires_at TEXT NOT NULL,
     consumed_at TEXT,
@@ -170,12 +177,28 @@ class Database:
                 row["name"] for row in conn.execute("PRAGMA table_info(publish_jobs)").fetchall()
             }
             for col, ddl in (
+                ("mode", "ALTER TABLE publish_jobs ADD COLUMN mode TEXT NOT NULL DEFAULT 'new_repo'"),
+                ("repo_full_name", "ALTER TABLE publish_jobs ADD COLUMN repo_full_name TEXT"),
+                ("base_branch", "ALTER TABLE publish_jobs ADD COLUMN base_branch TEXT"),
+                ("target_subdir", "ALTER TABLE publish_jobs ADD COLUMN target_subdir TEXT"),
+                ("branch_name", "ALTER TABLE publish_jobs ADD COLUMN branch_name TEXT"),
+                ("pr_url", "ALTER TABLE publish_jobs ADD COLUMN pr_url TEXT"),
+                ("pr_number", "ALTER TABLE publish_jobs ADD COLUMN pr_number INTEGER"),
                 ("integration_id", "ALTER TABLE publish_jobs ADD COLUMN integration_id TEXT"),
                 ("github_username", "ALTER TABLE publish_jobs ADD COLUMN github_username TEXT"),
                 ("visibility", "ALTER TABLE publish_jobs ADD COLUMN visibility TEXT NOT NULL DEFAULT 'private'"),
             ):
                 if col not in pub_cols:
                     conn.execute(ddl)
+
+            oauth_cols = conn.execute("PRAGMA table_info(oauth_states)").fetchall()
+            for col in oauth_cols:
+                if col["name"] == "user_id" and col["notnull"] == 1:
+                    conn.executescript(
+                        "DROP TABLE IF EXISTS oauth_states;"
+                        "CREATE TABLE oauth_states (state TEXT PRIMARY KEY, user_id TEXT REFERENCES users(user_id), provider TEXT NOT NULL, expires_at TEXT NOT NULL, consumed_at TEXT, created_at TEXT NOT NULL);"
+                    )
+                    break
 
     @contextmanager
     def connect(self) -> Iterator[sqlite3.Connection]:
