@@ -9,7 +9,7 @@ from typing import Literal, Optional
 from urllib.parse import urlencode
 
 import requests
-from fastapi import APIRouter, Cookie, Depends, FastAPI, HTTPException, Request, Response, status
+from fastapi import APIRouter, Cookie, Depends, FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
@@ -141,11 +141,18 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     app.state.settings = cfg
     app.state.db = db
 
+    origins = [cfg.frontend_url] if cfg.frontend_url else []
+    for extra in (cfg.cors_origins or "").split(","):
+        if extra.strip() and extra.strip() not in origins:
+            origins.append(extra.strip())
+    if "http://127.0.0.1:5173" not in origins and "http://localhost:5173" in origins:
+        origins.append("http://127.0.0.1:5173")
+
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+        allow_origins=origins,
         allow_credentials=True,
-        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "X-API-Key", "X-CSRF-Token"],
     )
 
@@ -196,7 +203,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         db: Database = Depends(get_db),
     ):
         client_ip = request.client.host if request.client else "unknown"
-        check_auth_rate_limit(client_ip)
+        check_auth_rate_limit(client_ip, db=db)
 
         user_id = str(uuid.uuid4())
         now = datetime.now(timezone.utc).isoformat()
@@ -236,7 +243,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         db: Database = Depends(get_db),
     ):
         client_ip = request.client.host if request.client else "unknown"
-        check_auth_rate_limit(client_ip)
+        check_auth_rate_limit(client_ip, db=db)
 
         email = normalize_email(body.email)
         with db.connect() as conn:
@@ -861,4 +868,28 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         return {"run_id": run_id, "status": "pending", "mode": body.mode, "github_username": integ["github_username"], "repo_name": body.repo_name or body.repo_full_name}
 
     app.include_router(v1)
+
+    @app.websocket("/v1/runs/{run_id}/ws")
+    async def run_status_ws(websocket: WebSocket, run_id: str):
+        import asyncio
+
+        await websocket.accept()
+        try:
+            while True:
+                with db.connect() as conn:
+                    row = conn.execute(
+                        "SELECT run_id, status, terminal_reason, updated_at FROM runs WHERE run_id = ?",
+                        (run_id,),
+                    ).fetchone()
+                if row is None:
+                    await websocket.send_json({"error": "Run not found"})
+                    break
+                payload = dict(row)
+                await websocket.send_json(payload)
+                if payload["status"] in ("waiting_approval", "completed", "failed"):
+                    break
+                await asyncio.sleep(1.0)
+        except WebSocketDisconnect:
+            pass
+
     return app

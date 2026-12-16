@@ -32,15 +32,43 @@ def verify_password(password: str, password_hash: str) -> bool:
         return False
 
 
-def check_auth_rate_limit(client_ip: str, max_attempts: int = 20, window_seconds: int = 60) -> None:
-    now = time.monotonic()
-    recent = [t for t in _AUTH_ATTEMPTS[client_ip] if now - t < window_seconds]
+def check_auth_rate_limit(
+    client_ip: str,
+    max_attempts: int = 20,
+    window_seconds: int = 60,
+    db: Database | None = None,
+) -> None:
+    now = time.time()
+    cutoff = now - window_seconds
+    if db is not None:
+        with db.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("DELETE FROM auth_rate_limits WHERE attempted_at < ?", (cutoff,))
+            count = conn.execute(
+                "SELECT COUNT(*) FROM auth_rate_limits WHERE ip = ? AND attempted_at >= ?",
+                (client_ip, cutoff),
+            ).fetchone()[0]
+            if count >= max_attempts:
+                conn.execute("COMMIT")
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="Too many authentication attempts; please try again later",
+                )
+            conn.execute(
+                "INSERT INTO auth_rate_limits (ip, attempted_at) VALUES (?, ?)",
+                (client_ip, now),
+            )
+            conn.execute("COMMIT")
+        return
+
+    mono_now = time.monotonic()
+    recent = [t for t in _AUTH_ATTEMPTS[client_ip] if mono_now - t < window_seconds]
     if len(recent) >= max_attempts:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Too many authentication attempts; please try again later",
         )
-    recent.append(now)
+    recent.append(mono_now)
     _AUTH_ATTEMPTS[client_ip] = recent
 
 

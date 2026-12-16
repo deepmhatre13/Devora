@@ -52,24 +52,21 @@ class DevoraPipeline:
         while state.terminal_reason is None and state.attempts < max_attempts:
             state.attempts += 1
             prompt = (
-                "Generate a Python project as a single valid JSON object matching this exact schema:\n"
+                "Generate a high-quality, complete software project as a single valid JSON object matching this exact schema:\n"
                 "{\n"
-                '  "files": [{"path": "main.py", "content": "<python code>"}],\n'
-                '  "entrypoint": "main.py",\n'
+                '  "files": [{"path": "index.html", "content": "<code or HTML/CSS/JS>"}],\n'
+                '  "entrypoint": "index.html",\n'
                 '  "dependencies": [],\n'
-                '  "tests": [{"path": "test_main.py", "content": "<pytest tests with assert>"}],\n'
+                '  "tests": [{"path": "test_main.py", "content": "<pytest tests if Python>"}],\n'
                 '  "readme": "# Title\\n...",\n'
                 '  "repo_name_slug": "short-kebab-slug"\n'
                 "}\n"
-                "Rules: Return ONLY valid JSON. Include at least one pytest test_* function with an assert. "
-                "Decide the repository structure based on the request complexity: for simple scripts, "
-                "use main.py + test_main.py + README.md; for multi-component requests (e.g., frontend + backend, "
-                "web apps, APIs), generate a proper multi-file repository (e.g., backend/, frontend/, main.py, tests/). "
-                "Use only Python standard library unless necessary. "
-                "Do not use input(). Do not start a blocking server or infinite loop in main.py; "
-                "the entrypoint must run non-interactively and exit cleanly within a few seconds. "
-                "If generating a frontend UI, ensure interactive logic works client-side in JavaScript "
-                "(or falls back to client-side JS if fetch() fails) so static previews work without a live server.\n"
+                "Rules: Return ONLY valid JSON. Support any language or stack requested by the user "
+                "(Python, HTML/CSS/JS, Three.js/WebGL animations, etc.). "
+                "For web/3D/animation requests, produce polished, visually rich multi-file projects (index.html, styles.css, app.js) "
+                "using Three.js CDN when 3D is requested, and ensure interactive logic works client-side in JavaScript. "
+                "For Python projects, include at least one pytest test_* function with an assert, "
+                "do not use input(), and do not start a blocking server in main.py.\n"
                 f"User request: {state.request}\n"
                 + (
                     f"Previous error ({state.last_error.error_class.value}): {state.last_error.truncated_traceback}"
@@ -142,9 +139,12 @@ class DevoraPipeline:
                 break
 
             exec_id = str(uuid.uuid4())
-            exec_res: ExecutionResult = self.sandbox.execute(
-                file_bytes, ["python", artifact.entrypoint], run_id=state.run_id, exec_id=exec_id
-            )
+            if artifact.entrypoint.endswith(".py"):
+                exec_res: ExecutionResult = self.sandbox.execute(
+                    file_bytes, ["python", artifact.entrypoint], run_id=state.run_id, exec_id=exec_id
+                )
+            else:
+                exec_res = ExecutionResult(exit_code=0, exit_class=ExitClass.OK, duration_ms=0)
             state.execution_id = exec_id
             state.last_exit_class = exec_res.exit_class
 

@@ -18,10 +18,12 @@ class Settings(BaseModel):
     api_host: str = Field(default="127.0.0.1")
     api_port: int = Field(default=8000, ge=1, le=65535)
     db_path: str = Field(default="devora.db")
+    # Currently unused; retained for backward compatibility with existing .env files.
     checkpoint_db_path: str = Field(default="checkpoints.db")
     artifacts_dir: str = Field(default="artifacts")
     sandbox_image: str = Field(default="python:3.12-slim")
     model_name: str = Field(default="gemini-3.5-flash-lite")
+    cors_origins: Optional[str] = None
 
     max_request_bytes: int = Field(default=65_536, ge=1024)
     max_concurrent_runs_per_user: int = Field(default=2, ge=1)
@@ -38,6 +40,7 @@ class Settings(BaseModel):
     google_oauth_client_secret: Optional[SecretStr] = None
     google_oauth_callback_url: str = Field(default="http://localhost:8003/v1/auth/google/callback")
     frontend_url: str = Field(default="http://localhost:5173")
+    webhook_url: Optional[str] = None
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -50,6 +53,7 @@ class Settings(BaseModel):
             artifacts_dir=os.getenv("DEVORA_ARTIFACTS_DIR", "artifacts"),
             sandbox_image=os.getenv("DEVORA_SANDBOX_IMAGE", "python:3.12-slim"),
             model_name=os.getenv("DEVORA_MODEL_NAME", "gemini-3.5-flash-lite"),
+            cors_origins=os.getenv("DEVORA_CORS_ORIGINS") or None,
             max_request_bytes=int(os.getenv("DEVORA_MAX_REQUEST_BYTES", "65536")),
             max_concurrent_runs_per_user=int(os.getenv("DEVORA_MAX_CONCURRENT_RUNS", "2")),
             max_daily_runs_per_user=int(os.getenv("DEVORA_MAX_DAILY_RUNS", "20")),
@@ -68,6 +72,7 @@ class Settings(BaseModel):
                 "GOOGLE_OAUTH_CALLBACK_URL", "http://localhost:8003/v1/auth/google/callback"
             ),
             frontend_url=os.getenv("DEVORA_FRONTEND_URL", "http://localhost:5173"),
+            webhook_url=os.getenv("DEVORA_WEBHOOK_URL") or None,
         )
 
     def secret_values(self) -> list[str]:

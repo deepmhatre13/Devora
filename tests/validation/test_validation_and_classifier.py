@@ -85,3 +85,11 @@ def test_deterministic_error_classifier(exit_class, stderr, expected):
     report = classify_execution_error(res)
     assert report.error_class == expected
     assert len(report.signature) == 16
+
+
+def test_allowed_packages_matches_sandbox_lock():
+    from app.services.validation import ALLOWED_PACKAGES, load_allowed_packages
+
+    assert ALLOWED_PACKAGES == load_allowed_packages()
+    assert "pydantic" in ALLOWED_PACKAGES
+    assert "numpy" in ALLOWED_PACKAGES

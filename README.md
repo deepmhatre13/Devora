@@ -61,7 +61,7 @@ flowchart TD
 
 ## Architecture
 
-- **Frontend (`ui/`):** React 18 + Vite 5.4 (JavaScript JSX) with `react-router-dom`, `prism-react-renderer` code viewer, `HttpOnly` cookie session + `X-CSRF-Token`, and polling.
+- **Frontend (`ui/`):** React 18 + Vite 5.4 (JavaScript JSX) with `react-router-dom`, `prism-react-renderer` code viewer, `HttpOnly` cookie session + `X-CSRF-Token`, and polling. The active frontend is the Vite app in `ui/src/main.jsx`; any Next.js files in `ui/` are an unused leftover.
 - **API (`app/api/`):** FastAPI on port `8003` handling auth, quotas, run creation (`202`), artifact/event retrieval, approval/rejection CAS, and GitHub OAuth. Holds **no** Docker socket access.
 - **Pipeline & Services (`app/agents/`, `app/services/`):** `DevoraPipeline`, `ModelGateway` (Gemini), `ArtifactService`, `ApprovalService`, `PublishService`, `DockerSandboxExecutor`, `TokenCrypto`, `scan_content`, `validate_artifact_static`, `validate_tests_sanity`.
 - **Worker (`app/workers/runner.py`):** DB-leased background worker claiming `queued` runs and confirmed `publish_jobs`.

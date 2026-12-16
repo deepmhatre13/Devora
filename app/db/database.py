@@ -149,6 +149,13 @@ CREATE TABLE IF NOT EXISTS oauth_states (
     consumed_at TEXT,
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS auth_rate_limits (
+    ip TEXT NOT NULL,
+    attempted_at REAL NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_auth_rate_limits_ip ON auth_rate_limits(ip, attempted_at);
 """
 
 
@@ -187,6 +194,8 @@ class Database:
                 ("integration_id", "ALTER TABLE publish_jobs ADD COLUMN integration_id TEXT"),
                 ("github_username", "ALTER TABLE publish_jobs ADD COLUMN github_username TEXT"),
                 ("visibility", "ALTER TABLE publish_jobs ADD COLUMN visibility TEXT NOT NULL DEFAULT 'private'"),
+                ("worker_id", "ALTER TABLE publish_jobs ADD COLUMN worker_id TEXT"),
+                ("lease_expires_at", "ALTER TABLE publish_jobs ADD COLUMN lease_expires_at TEXT"),
             ):
                 if col not in pub_cols:
                     conn.execute(ddl)

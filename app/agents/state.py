@@ -19,7 +19,7 @@ class AttemptSummary(BaseModel):
 
 
 class GenerateState(BaseModel):
-    """Typed LangGraph state storing references/hashes rather than raw code blobs."""
+    """Typed pipeline state storing references and hashes rather than raw code blobs."""
 
     schema_version: int = 1
     run_id: str

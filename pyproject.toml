@@ -15,5 +15,13 @@ dependencies = [
     "python-dotenv>=1.0.1",
 ]
 
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-cov>=5.0.0",
+    "ruff>=0.6.0",
+    "defusedxml>=0.7.1",
+]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

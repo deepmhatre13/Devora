@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ast
+from pathlib import Path
 import sys
 from typing import Dict, List, Set
 
@@ -8,12 +9,31 @@ from pydantic import BaseModel, Field
 
 from app.domain.models import GenerationArtifact, ValidationReport
 
-ALLOWED_PACKAGES: Dict[str, str] = {
-    "pydantic": "2.14.3",
-    "requests": "2.32.3",
-    "pytest": "9.2.0",
-    "numpy": "2.2.0",
-}
+
+def load_allowed_packages(lock_path: Path | None = None) -> Dict[str, str]:
+    """Load runtime-allowed packages from sandbox/requirements.lock."""
+    path = lock_path or Path(__file__).resolve().parents[2] / "sandbox" / "requirements.lock"
+    if not path.exists():
+        return {"pydantic": "2.14.3", "requests": "2.32.3", "pytest": "9.2.0", "numpy": "2.2.0"}
+    allowed: Dict[str, str] = {}
+    in_runtime = False
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if line == "# [runtime-allowed]":
+            in_runtime = True
+            continue
+        if line.startswith("# [") and line != "# [runtime-allowed]":
+            in_runtime = False
+            continue
+        if not in_runtime or not line or line.startswith("#"):
+            continue
+        if "==" in line:
+            pkg, ver = line.split("==", 1)
+            allowed[pkg.strip().lower()] = ver.strip()
+    return allowed
+
+
+ALLOWED_PACKAGES: Dict[str, str] = load_allowed_packages()
 
 
 def _extract_top_level_imports(tree: ast.AST) -> Set[str]:

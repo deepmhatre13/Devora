@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import threading
+import time
 import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Optional
@@ -101,12 +103,26 @@ class RunWorker:
         run = self.claim_next_run()
         if run is None:
             return None
+
+        stop_hb = threading.Event()
+        hb_interval = max(1.0, self.lease_seconds / 4.0)
+
+        def _heartbeat_loop():
+            while not stop_hb.wait(hb_interval):
+                if not self.heartbeat(run["run_id"]):
+                    break
+
+        hb_thread = threading.Thread(target=_heartbeat_loop, daemon=True)
+        hb_thread.start()
         try:
             new_status, reason = handler(run)
         except Exception as exc:
             import logging
             logging.getLogger("devora.worker").exception("Run %s failed: %s", run["run_id"], exc)
             new_status, reason = "failed", f"WORKER_ERROR: {type(exc).__name__}"
+        finally:
+            stop_hb.set()
+            hb_thread.join(timeout=1.0)
         self.finish_run(run["run_id"], new_status, reason)
         return run["run_id"]
 
@@ -140,7 +156,9 @@ def build_worker_handler(
             user_id=run["user_id"],
             request=run["request_text"],
         )
+        t0 = time.monotonic_ns()
         final_state = pipeline.run(initial_state)
+        duration_ms = (time.monotonic_ns() - t0) // 1_000_000
 
         if final_state.execution_id and final_state.last_exit_class is not None:
             now_iso = datetime.now(timezone.utc).isoformat()
@@ -158,7 +176,7 @@ def build_worker_handler(
                         final_state.run_id,
                         final_state.artifact_manifest_sha256 or "",
                         final_state.last_exit_class.value,
-                        0,
+                        duration_ms,
                         now_iso,
                     ),
                 )
@@ -177,6 +195,7 @@ def process_pending_publish(db: Database, settings, artifacts, github_client=Non
     from app.services.token_crypto import TokenCrypto, TokenCryptoError
 
     with db.connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
             """
             SELECT pj.job_id, pj.run_id, pj.integration_id, r.user_id AS run_owner_id
@@ -187,8 +206,17 @@ def process_pending_publish(db: Database, settings, artifacts, github_client=Non
             LIMIT 1
             """
         ).fetchone()
-    if row is None:
-        return None
+        if row is None:
+            conn.execute("COMMIT")
+            return None
+        now_iso = datetime.now(timezone.utc).isoformat()
+        cur = conn.execute(
+            "UPDATE publish_jobs SET status = 'in_progress', updated_at = ? WHERE job_id = ? AND status = 'pending'",
+            (now_iso, row["job_id"]),
+        )
+        conn.execute("COMMIT")
+        if cur.rowcount != 1:
+            return None
 
     job_id = str(row["job_id"])
 

@@ -90,3 +90,32 @@ def test_readyz_and_events_endpoints(tmp_path: Path):
 
     # No failed publish job -> 409
     assert client.post(f"/v1/runs/{run_id}/publish/retry", headers={"X-API-Key": key}).status_code == 409
+
+
+def test_cors_delete_preflight(tmp_path: Path):
+    _, client = _make_client(tmp_path)
+    res = client.options(
+        "/v1/runs/some-id",
+        headers={
+            "Origin": "http://localhost:5173",
+            "Access-Control-Request-Method": "DELETE",
+        },
+    )
+    assert res.status_code == 200
+    assert "DELETE" in res.headers.get("access-control-allow-methods", "")
+
+
+def test_sqlite_rate_limiter_across_connections(tmp_path: Path):
+    from fastapi import HTTPException
+    from app.api.security import check_auth_rate_limit
+    from app.db.database import Database
+
+    db1 = Database(tmp_path / "rl.db")
+    db1.init_schema()
+    db2 = Database(tmp_path / "rl.db")
+
+    check_auth_rate_limit("1.2.3.4", max_attempts=2, window_seconds=60, db=db1)
+    check_auth_rate_limit("1.2.3.4", max_attempts=2, window_seconds=60, db=db2)
+    with pytest.raises(HTTPException) as exc:
+        check_auth_rate_limit("1.2.3.4", max_attempts=2, window_seconds=60, db=db1)
+    assert exc.value.status_code == 429

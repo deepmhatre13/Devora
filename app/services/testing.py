@@ -19,10 +19,11 @@ from app.domain.models import (
 def validate_tests_sanity(artifact: GenerationArtifact) -> List[str]:
     """
     Deterministic sanity checks on generated pytest files:
-    - At least one test file
-    - At least one test_* function
-    - At least one assert statement or pytest.raises call
+    - For Python-entrypoint projects, require at least one test file, test_* function, and assertion.
+    - For non-Python (e.g. HTML/JS/Three.js) projects, tests are optional.
     """
+    if not artifact.entrypoint.endswith(".py") and not artifact.tests:
+        return []
     if not artifact.tests:
         return ["No test files provided"]
 
