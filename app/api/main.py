@@ -28,7 +28,7 @@ from app.api.security import (
     verify_password,
 )
 from app.core.config import Settings
-from app.db.database import Database
+from app.db.database import Database, build_database
 from app.services.approval import ApprovalConflictError, ApprovalService
 from app.services.artifacts import ArtifactService, ArtifactTamperError
 from app.services.token_crypto import TokenCrypto, TokenCryptoError
@@ -134,8 +134,9 @@ class PublishConfirmRequest(BaseModel):
 
 def create_app(settings: Optional[Settings] = None) -> FastAPI:
     cfg = settings or Settings.from_env()
-    db = Database(cfg.db_path)
-    db.init_schema()
+    db = build_database(cfg)
+    if not db.is_postgres:
+        db.init_schema()
 
     app = FastAPI(title="Devora API", version="0.1.0")
     app.state.settings = cfg

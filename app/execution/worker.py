@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 
 from app.core.config import Settings
-from app.db.database import Database
+from app.db.database import build_database
 from app.execution.judge import ExecutionEngine
 from app.execution.models import ExecutionLimits, ExecutionOutcome, ExecutionRequest, ExecutionVerdict
 from app.execution.provider import ExecutionProvider, build_execution_provider
@@ -33,7 +33,7 @@ class ExecutionWorker:
         lease_seconds: int = 60,
     ) -> None:
         self.settings = settings
-        self.db = Database(settings.db_path)
+        self.db = build_database(settings)
         self.provider = provider or build_execution_provider(settings)
         self.engine = ExecutionEngine(self.provider)
         self.worker_id = worker_id or f"exec-worker-{uuid.uuid4().hex[:8]}"

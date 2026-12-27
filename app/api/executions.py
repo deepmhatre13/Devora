@@ -9,7 +9,7 @@ from pydantic import BaseModel
 
 from app.api.security import require_auth
 from app.core.config import Settings
-from app.db.database import Database
+from app.db.database import build_database
 from app.execution.judge import ExecutionEngine
 from app.execution.models import (
     ExecutionLimits,
@@ -87,7 +87,7 @@ def submit_execution(
     execution_id = str(uuid.uuid4())
     now = _now_iso()
 
-    with Database(settings.db_path).connect() as conn:
+    with build_database(settings).connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
         active_count = conn.execute(
             "SELECT COUNT(*) FROM code_executions WHERE user_id = ? AND status IN ('queued', 'running')",
@@ -125,7 +125,7 @@ def get_execution(
     user_id: str = Depends(require_auth),
 ) -> ExecutionStatusResponse:
     settings = _get_settings(request)
-    with Database(settings.db_path).connect() as conn:
+    with build_database(settings).connect() as conn:
         row = conn.execute(
             "SELECT * FROM code_executions WHERE execution_id = ? AND user_id = ?",
             (execution_id, user_id),
@@ -142,7 +142,7 @@ def cancel_execution(
     user_id: str = Depends(require_auth),
 ) -> dict:
     settings = _get_settings(request)
-    with Database(settings.db_path).connect() as conn:
+    with build_database(settings).connect() as conn:
         cur = conn.execute(
             """
             UPDATE code_executions
@@ -169,7 +169,7 @@ def get_execution_tests(
     user_id: str = Depends(require_auth),
 ) -> List[TestCaseResult]:
     settings = _get_settings(request)
-    with Database(settings.db_path).connect() as conn:
+    with build_database(settings).connect() as conn:
         owner = conn.execute(
             "SELECT execution_id FROM code_executions WHERE execution_id = ? AND user_id = ?",
             (execution_id, user_id),

@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Callable, Optional
 
-from app.db.database import Database
+from app.db.database import Database, build_database
 
 
 class RunWorker:
@@ -229,10 +229,11 @@ def build_worker_handler(
                 conn.execute("BEGIN IMMEDIATE")
                 conn.execute(
                     """
-                    INSERT OR IGNORE INTO executions (
+                    INSERT INTO executions (
                         execution_id, run_id, artifact_manifest_sha256,
                         exit_class, duration_ms, created_at
                     ) VALUES (?, ?, ?, ?, ?, ?)
+                    ON CONFLICT DO NOTHING
                     """,
                     (
                         final_state.execution_id,
@@ -357,7 +358,7 @@ if __name__ == "__main__":
     signal.signal(signal.SIGTERM, _stop)
 
     cfg = Settings.from_env()
-    db = Database(cfg.db_path)
+    db = build_database(cfg)
     db.init_schema()
 
     gateway = create_model_gateway(cfg)

@@ -60,10 +60,11 @@ def register_sandbox(
             return False
         cur = conn.execute(
             """
-            INSERT OR IGNORE INTO sandbox_sessions (
+            INSERT INTO sandbox_sessions (
                 sandbox_id, run_id, worker_id, execution_generation, provider, status, created_at
             )
             VALUES (?, ?, ?, ?, ?, 'active', ?)
+            ON CONFLICT DO NOTHING
             """,
             (sandbox_id, run_id, worker_id, execution_generation, provider, now),
         )

@@ -3,7 +3,9 @@ from __future__ import annotations
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator
+from typing import Any, Iterator, Optional
+
+from app.core.config import ConfigValidationError, Settings
 
 SCHEMA_SQL = """
 PRAGMA journal_mode = WAL;
@@ -214,13 +216,68 @@ CREATE TABLE IF NOT EXISTS run_events (
 """
 
 
-class Database:
-    """Minimal SQLite application database for P0.2+."""
+class _PgRow(dict):
+    """Dict-like row that also supports integer indexing like sqlite3.Row."""
 
-    def __init__(self, db_path: str | Path = "devora.db"):
+    def __getitem__(self, key: Any) -> Any:
+        if isinstance(key, int):
+            return list(self.values())[key]
+        return super().__getitem__(key)
+
+
+class _PgCursorWrapper:
+    def __init__(self, cur: Any) -> None:
+        self._cur = cur
+
+    @property
+    def rowcount(self) -> int:
+        return self._cur.rowcount
+
+    def fetchone(self) -> Any:
+        row = self._cur.fetchone()
+        return _PgRow(row) if isinstance(row, dict) else row
+
+    def fetchall(self) -> list[Any]:
+        return [_PgRow(r) if isinstance(r, dict) else r for r in self._cur.fetchall()]
+
+
+class _PgConnectionWrapper:
+    """Thin adapter around psycopg connection so `?` placeholders and sqlite3.Row indexing work on PostgreSQL."""
+
+    def __init__(self, conn: Any) -> None:
+        self._conn = conn
+
+    def execute(self, sql: str, params: Any = ()) -> Any:
+        stripped = sql.strip().upper()
+        if stripped == "BEGIN IMMEDIATE":
+            return _PgCursorWrapper(self._conn.execute("BEGIN"))
+        pg_sql = sql.replace("?", "%s")
+        return _PgCursorWrapper(self._conn.execute(pg_sql, params))
+
+    def commit(self) -> None:
+        self._conn.commit()
+
+    def rollback(self) -> None:
+        self._conn.rollback()
+
+    def close(self) -> None:
+        self._conn.close()
+
+
+class Database:
+    """Application database supporting local SQLite and production PostgreSQL."""
+
+    def __init__(self, db_path: str | Path = "devora.db", database_url: Optional[str] = None):
         self.db_path = str(db_path)
+        self.database_url = database_url
+        self.is_postgres = bool(
+            database_url and database_url.strip().startswith(("postgres://", "postgresql://", "postgresql+psycopg://"))
+        )
 
     def init_schema(self) -> None:
+        if self.is_postgres:
+            # PostgreSQL schema is managed explicitly via Alembic migrations, never at app startup.
+            return
         with self.connect() as conn:
             conn.executescript(SCHEMA_SQL)
             existing_cols = {
@@ -265,7 +322,23 @@ class Database:
                     break
 
     @contextmanager
-    def connect(self) -> Iterator[sqlite3.Connection]:
+    def connect(self) -> Iterator[Any]:
+        if self.is_postgres:
+            import psycopg
+            from psycopg.rows import dict_row
+
+            dsn = (self.database_url or "").strip()
+            if dsn.startswith("postgresql+psycopg://"):
+                dsn = "postgresql://" + dsn[len("postgresql+psycopg://"):]
+            elif dsn.startswith("postgres://"):
+                dsn = "postgresql://" + dsn[len("postgres://"):]
+            conn = psycopg.connect(dsn, row_factory=dict_row)
+            try:
+                yield _PgConnectionWrapper(conn)
+            finally:
+                conn.close()
+            return
+
         conn = sqlite3.connect(self.db_path, timeout=30.0, isolation_level=None)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
@@ -274,3 +347,14 @@ class Database:
             yield conn
         finally:
             conn.close()
+
+
+def build_database(settings: Settings) -> Database:
+    """Build the configured Database adapter, failing closed in production without DATABASE_URL."""
+    if settings.app_env == "production" and not settings.database_url:
+        raise ConfigValidationError(
+            "DATABASE_URL must be configured when DEVORA_ENV=production; SQLite fallback is disabled."
+        )
+    if settings.database_url:
+        return Database(db_path=settings.db_path, database_url=settings.effective_database_url())
+    return Database(db_path=settings.db_path)

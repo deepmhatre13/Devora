@@ -177,10 +177,11 @@ class ApprovalService:
             if decision == "approved":
                 conn.execute(
                     """
-                    INSERT OR IGNORE INTO publish_jobs (
+                    INSERT INTO publish_jobs (
                         job_id, run_id, approval_id, artifact_manifest_sha256,
                         repo_name, status, created_at, updated_at
                     ) VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)
+                    ON CONFLICT DO NOTHING
                     """,
                     (
                         str(uuid.uuid4()),
