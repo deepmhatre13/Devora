@@ -176,6 +176,12 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     def healthz():
         return {"status": "ok"}
 
+    @app.get("/v1/runtimes")
+    def list_runtimes():
+        from app.services.runtimes import RUNTIME_REGISTRY
+
+        return {"runtimes": [p.model_dump() for p in RUNTIME_REGISTRY.values()]}
+
     @app.get("/readyz")
     def readyz(db: Database = Depends(get_db)):
         try:
@@ -564,11 +570,31 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         db: Database = Depends(get_db),
         cfg: Settings = Depends(get_settings),
     ):
-        enforce_user_quotas(db, user_id, cfg)
         run_id = str(uuid.uuid4())
         now = datetime.now(timezone.utc).isoformat()
+        today_prefix = datetime.now(timezone.utc).date().isoformat()
         with db.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            active = conn.execute(
+                "SELECT COUNT(*) FROM runs WHERE user_id = ? AND status IN ('queued', 'running', 'waiting_approval')",
+                (user_id,),
+            ).fetchone()[0]
+            if active >= cfg.max_concurrent_runs_per_user:
+                conn.execute("COMMIT")
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="Concurrent run quota exceeded",
+                )
+            daily = conn.execute(
+                "SELECT COUNT(*) FROM runs WHERE user_id = ? AND created_at LIKE ?",
+                (user_id, f"{today_prefix}%"),
+            ).fetchone()[0]
+            if daily >= cfg.max_daily_runs_per_user:
+                conn.execute("COMMIT")
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="Daily run quota exceeded",
+                )
             conn.execute(
                 """
                 INSERT INTO runs (run_id, user_id, request_text, status, created_at, updated_at)
@@ -688,7 +714,9 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         if row is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Artifact not found")
         data = dict(row)
-        svc = ArtifactService(db, artifacts_root=cfg.artifacts_dir)
+        from app.services.storage import build_artifact_storage
+
+        svc = ArtifactService(db, artifacts_root=cfg.artifacts_dir, storage=build_artifact_storage(cfg))
         try:
             raw_files = svc.load_and_verify(row["storage_path"], row["manifest_sha256"])
             data["files"] = {k: v.decode("utf-8", errors="replace") for k, v in raw_files.items()}
@@ -867,19 +895,58 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             conn.execute("COMMIT")
         return {"run_id": run_id, "status": "pending", "mode": body.mode, "github_username": integ["github_username"], "repo_name": body.repo_name or body.repo_full_name}
 
+    from app.api.executions import router as executions_router
+
     app.include_router(v1)
+    app.include_router(executions_router)
 
     @app.websocket("/v1/runs/{run_id}/ws")
     async def run_status_ws(websocket: WebSocket, run_id: str):
         import asyncio
+        from app.api.security import hash_api_key
+
+        api_key = websocket.headers.get("x-api-key")
+        session_cookie = websocket.cookies.get("devora_session")
+        user_id: Optional[str] = None
+
+        if api_key:
+            with db.connect() as conn:
+                r = conn.execute(
+                    "SELECT user_id FROM api_keys WHERE key_hash = ? AND revoked = 0",
+                    (hash_api_key(api_key),),
+                ).fetchone()
+                if r:
+                    user_id = str(r["user_id"])
+        elif session_cookie:
+            now_iso = datetime.now(timezone.utc).isoformat()
+            with db.connect() as conn:
+                r = conn.execute(
+                    "SELECT user_id FROM sessions WHERE session_id = ? AND expires_at > ?",
+                    (session_cookie, now_iso),
+                ).fetchone()
+                if r:
+                    user_id = str(r["user_id"])
+
+        if not user_id:
+            await websocket.close(code=1008, reason="Authentication required")
+            return
+
+        with db.connect() as conn:
+            owned = conn.execute(
+                "SELECT 1 FROM runs WHERE run_id = ? AND user_id = ?",
+                (run_id, user_id),
+            ).fetchone()
+        if not owned:
+            await websocket.close(code=1008, reason="Run not found")
+            return
 
         await websocket.accept()
         try:
             while True:
                 with db.connect() as conn:
                     row = conn.execute(
-                        "SELECT run_id, status, terminal_reason, updated_at FROM runs WHERE run_id = ?",
-                        (run_id,),
+                        "SELECT run_id, status, terminal_reason, updated_at FROM runs WHERE run_id = ? AND user_id = ?",
+                        (run_id, user_id),
                     ).fetchone()
                 if row is None:
                     await websocket.send_json({"error": "Run not found"})

@@ -57,6 +57,8 @@ function buildSandboxedHtml(filesMap) {
     .map(([, v]) => `<script>\n${v}\n</script>`)
     .join("\n");
 
+  const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net https://unpkg.com; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none';">`;
+  html = html.includes("<head>") ? html.replace("<head>", `<head>\n${cspMeta}`) : `${cspMeta}\n${html}`;
   if (cssBlocks) {
     html = html.includes("</head>") ? html.replace("</head>", `${cssBlocks}\n</head>`) : `${cssBlocks}\n${html}`;
   }

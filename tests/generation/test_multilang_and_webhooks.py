@@ -48,9 +48,9 @@ def test_multilang_threejs_html_project_seals_without_python_sandbox(tmp_path: P
 def test_send_webhook_event(monkeypatch):
     sent = {}
 
-    def fake_post(url, json=None, timeout=5):
+    def fake_post(url, data=None, headers=None, timeout=5, allow_redirects=False):
         sent["url"] = url
-        sent["json"] = json
+        sent["json"] = json.loads(data.decode("utf-8"))
         return SimpleNamespace(status_code=200)
 
     monkeypatch.setattr("app.services.webhooks.requests.post", fake_post)

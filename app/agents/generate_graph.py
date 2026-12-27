@@ -14,6 +14,9 @@ from app.agents.state import AttemptSummary, GenerateState
 from app.core.models import ModelGateway
 from app.core.retry_policy import RetryDecision, RetryPolicy
 from app.domain.models import ErrorClass, ErrorReport, ExecutionResult, ExitClass
+from app.runtime.classifier import classify_project
+from app.runtime.registry import RUNTIME_REGISTRY
+from app.runtime.validator import run_validation_pipeline
 from app.services.approval import ApprovalService
 from app.services.artifacts import ArtifactService
 from app.services.generation import ArtifactFormatError, parse_generation_artifact
@@ -49,10 +52,18 @@ class DevoraPipeline:
         recent_sigs: list[str] = []
 
         max_attempts = min(self.policy.max_generations, MAX_GENERATION_ATTEMPTS)
+        classification = classify_project(request_text=state.request)
+        if classification.profile_id == "unsupported":
+            state.terminal_reason = f"UNSUPPORTED_TECHNOLOGY: {classification.unsupported_technology}"
+            return state
+        profile = RUNTIME_REGISTRY.get(classification.profile_id)
+        quality_guidance = "\n".join(f"- {rule}" for rule in profile.quality_rules)
+
         while state.terminal_reason is None and state.attempts < max_attempts:
             state.attempts += 1
             prompt = (
-                "Generate a high-quality, complete software project as a single valid JSON object matching this exact schema:\n"
+                f"Generate a high-quality, complete {profile.display_name} ({profile.runtime_version}) software project "
+                "as a single valid JSON object matching this exact schema:\n"
                 "{\n"
                 '  "files": [{"path": "index.html", "content": "<code or HTML/CSS/JS>"}],\n'
                 '  "entrypoint": "index.html",\n'
@@ -61,10 +72,11 @@ class DevoraPipeline:
                 '  "readme": "# Title\\n...",\n'
                 '  "repo_name_slug": "short-kebab-slug"\n'
                 "}\n"
-                "Rules: Return ONLY valid JSON. Support any language or stack requested by the user "
-                "(Python, HTML/CSS/JS, Three.js/WebGL animations, etc.). "
-                "For web/3D/animation requests, produce polished, visually rich multi-file projects (index.html, styles.css, app.js) "
-                "using Three.js CDN when 3D is requested, and ensure interactive logic works client-side in JavaScript. "
+                "Rules: Return ONLY valid JSON. Supported technologies are C, C++, Java, Python, HTML, CSS, "
+                "JavaScript, TypeScript, React, and Next.js.\n"
+                f"Target runtime profile: {profile.runtime_id} ({profile.display_name})\n"
+                f"Language-specific quality standards:\n{quality_guidance}\n"
+                "For web UIs, ensure interactive logic works client-side in JavaScript when no live backend is running. "
                 "For Python projects, include at least one pytest test_* function with an assert, "
                 "do not use input(), and do not start a blocking server in main.py.\n"
                 f"User request: {state.request}\n"

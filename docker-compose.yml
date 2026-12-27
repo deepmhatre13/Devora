@@ -1,8 +1,27 @@
 services:
+  postgres:
+    image: postgres:16-alpine
+    ports:
+      - "127.0.0.1:55432:5432"
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-devora}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-devora_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-devora}
+    volumes:
+      - devora_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-devora} -d ${POSTGRES_DB:-devora}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
   api:
     build:
       context: .
       dockerfile: Dockerfile.api
+    depends_on:
+      postgres:
+        condition: service_healthy
     ports:
       - "127.0.0.1:8003:8000"
     env_file:
@@ -10,6 +29,7 @@ services:
     volumes:
       - devora_data:/data
     environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://devora:devora_dev_password@postgres:5432/devora}
       DEVORA_DB_PATH: /data/devora.db
       DEVORA_CHECKPOINT_DB: /data/checkpoints.db
       DEVORA_ARTIFACTS_DIR: /data/artifacts
@@ -26,6 +46,7 @@ services:
       - devora_data:/data
       - /var/run/docker.sock:/var/run/docker.sock
     environment:
+      DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://devora:devora_dev_password@postgres:5432/devora}
       DEVORA_DB_PATH: /data/devora.db
       DEVORA_CHECKPOINT_DB: /data/checkpoints.db
       DEVORA_ARTIFACTS_DIR: /data/artifacts
@@ -33,3 +54,4 @@ services:
 
 volumes:
   devora_data:
+  devora_pg_data:

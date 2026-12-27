@@ -1,0 +1,6 @@
+FROM node:20.18.0-alpine
+
+RUN npm install -g htmlhint@1.1.4 stylelint@16.10.0
+
+USER 65534:65534
+WORKDIR /workspace

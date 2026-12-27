@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from app.db.database import Database
 from app.services.sandbox import ArchiveValidationError, _validate_rel_path
+from app.services.storage import ArtifactStorageBackend, S3ArtifactStorage
 
 
 class ArtifactTamperError(ValueError):
@@ -60,24 +61,38 @@ def compute_manifest(files: Dict[str, bytes]) -> tuple[str, List[SealedFileEntry
 class ArtifactService:
     """Seals validated artifacts into immutable storage and verifies integrity."""
 
-    def __init__(self, db: Database, artifacts_root: str | Path = "artifacts"):
+    def __init__(
+        self,
+        db: Database,
+        artifacts_root: str | Path = "artifacts",
+        storage: ArtifactStorageBackend | None = None,
+    ):
         self.db = db
         self.artifacts_root = Path(artifacts_root)
+        self.storage = storage
 
     def seal_artifact(self, run_id: str, files: Dict[str, bytes]) -> SealedArtifact:
         if not files:
             raise ValueError("Cannot seal an empty artifact")
 
         manifest_sha256, entries = compute_manifest(files)
-        storage_dir = (self.artifacts_root / run_id / manifest_sha256[:16]).resolve()
-        storage_dir.mkdir(parents=True, exist_ok=True)
+        if isinstance(self.storage, S3ArtifactStorage):
+            prefix = f"{run_id}/{manifest_sha256[:16]}"
+            for entry in entries:
+                raw = files[entry.path] if entry.path in files else _find_raw(files, entry.path)
+                self.storage.put_object(f"{prefix}/{entry.path}", raw)
+            storage_path_str = f"s3://{prefix}"
+        else:
+            storage_dir = (self.artifacts_root / run_id / manifest_sha256[:16]).resolve()
+            storage_dir.mkdir(parents=True, exist_ok=True)
 
-        for entry in entries:
-            target = (storage_dir / entry.path).resolve()
-            if not str(target).startswith(str(storage_dir) + os.sep):
-                raise ArtifactTamperError(f"Path escaped artifact directory: {entry.path!r}")
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(files[entry.path] if entry.path in files else _find_raw(files, entry.path))
+            for entry in entries:
+                target = (storage_dir / entry.path).resolve()
+                if not str(target).startswith(str(storage_dir) + os.sep):
+                    raise ArtifactTamperError(f"Path escaped artifact directory: {entry.path!r}")
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(files[entry.path] if entry.path in files else _find_raw(files, entry.path))
+            storage_path_str = str(storage_dir)
 
         artifact_id = str(uuid.uuid4())
         created_at = datetime.now(timezone.utc).isoformat()
@@ -90,7 +105,7 @@ class ArtifactService:
                 INSERT INTO artifact_versions (artifact_id, run_id, manifest_sha256, files_json, storage_path, created_at)
                 VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (artifact_id, run_id, manifest_sha256, files_json, str(storage_dir), created_at),
+                (artifact_id, run_id, manifest_sha256, files_json, storage_path_str, created_at),
             )
             conn.execute("COMMIT")
 
@@ -99,12 +114,36 @@ class ArtifactService:
             run_id=run_id,
             manifest_sha256=manifest_sha256,
             files=entries,
-            storage_path=str(storage_dir),
+            storage_path=storage_path_str,
             created_at=created_at,
         )
 
     def load_and_verify(self, storage_path: str | Path, expected_manifest_sha256: str) -> Dict[str, bytes]:
-        """Load files from a sealed directory, rejecting symlinks and verifying manifest hash."""
+        """Load files from a sealed directory or S3 prefix, rejecting symlinks and verifying manifest hash."""
+        sp_str = str(storage_path)
+        if sp_str.startswith("s3://"):
+            if self.storage is None:
+                raise ArtifactTamperError("S3 storage backend not configured for s3:// artifact")
+            prefix = sp_str[len("s3://"):]
+            with self.db.connect() as conn:
+                row = conn.execute(
+                    "SELECT files_json FROM artifact_versions WHERE storage_path = ? AND manifest_sha256 = ? LIMIT 1",
+                    (sp_str, expected_manifest_sha256),
+                ).fetchone()
+            if row is None:
+                raise ArtifactTamperError(f"Artifact metadata missing for {sp_str}")
+            entries = json.loads(row[0] if isinstance(row, tuple) else row["files_json"])
+            loaded: Dict[str, bytes] = {}
+            for entry in entries:
+                rel = _validate_rel_path(entry["path"])
+                loaded[rel] = self.storage.get_object(f"{prefix}/{rel}")
+            actual_manifest, _ = compute_manifest(loaded)
+            if actual_manifest != expected_manifest_sha256:
+                raise ArtifactTamperError(
+                    f"Artifact manifest mismatch: expected {expected_manifest_sha256}, got {actual_manifest}"
+                )
+            return loaded
+
         root = Path(storage_path).resolve()
         if not root.is_dir():
             raise ArtifactTamperError(f"Artifact directory missing: {root}")

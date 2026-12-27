@@ -52,6 +52,7 @@ class RunWorker:
                 SET status = 'running',
                     worker_id = ?,
                     lease_expires_at = ?,
+                    execution_generation = execution_generation + 1,
                     updated_at = ?
                 WHERE run_id = ?
                   AND (status = 'queued' OR (status = 'running' AND lease_expires_at <= ?))
@@ -66,9 +67,12 @@ class RunWorker:
             conn.execute("COMMIT")
             return dict(claimed)
 
-    def heartbeat(self, run_id: str) -> bool:
-        """Extend the lease for a run currently owned by this worker."""
+    def heartbeat(self, run_id: str, execution_generation: int) -> bool:
+        """Extend the lease for a run currently owned by this worker and execution_generation."""
+        if not execution_generation or execution_generation <= 0:
+            raise ValueError("execution_generation must be a positive integer")
         now = datetime.now(timezone.utc)
+        now_iso = now.isoformat()
         lease_until = (now + timedelta(seconds=self.lease_seconds)).isoformat()
         with self.db.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -76,27 +80,77 @@ class RunWorker:
                 """
                 UPDATE runs
                 SET lease_expires_at = ?, updated_at = ?
-                WHERE run_id = ? AND worker_id = ? AND status = 'running'
+                WHERE run_id = ?
+                  AND worker_id = ?
+                  AND status = 'running'
+                  AND execution_generation = ?
+                  AND lease_expires_at IS NOT NULL
+                  AND lease_expires_at > ?
                 """,
-                (lease_until, now.isoformat(), run_id, self.worker_id),
+                (lease_until, now_iso, run_id, self.worker_id, execution_generation, now_iso),
             )
             conn.execute("COMMIT")
             return cur.rowcount == 1
 
-    def finish_run(self, run_id: str, new_status: str, terminal_reason: Optional[str] = None) -> None:
-        """Transition a claimed run to waiting_approval, completed, or failed."""
+    def release_lease(self, run_id: str, execution_generation: int, target_status: str = "queued") -> bool:
+        """Release an active claimed lease, fenced by worker_id, execution_generation, and unexpired lease."""
+        if not execution_generation or execution_generation <= 0:
+            raise ValueError("execution_generation must be a positive integer")
+        if target_status not in ("queued", "cancelled"):
+            raise ValueError(f"Unsupported release target_status: {target_status!r}")
         now_iso = datetime.now(timezone.utc).isoformat()
         with self.db.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            conn.execute(
+            cur = conn.execute(
+                """
+                UPDATE runs
+                SET status = ?, worker_id = NULL, lease_expires_at = NULL, updated_at = ?
+                WHERE run_id = ?
+                  AND worker_id = ?
+                  AND execution_generation = ?
+                  AND status = 'running'
+                  AND lease_expires_at IS NOT NULL
+                  AND lease_expires_at > ?
+                """,
+                (target_status, now_iso, run_id, self.worker_id, execution_generation, now_iso),
+            )
+            conn.execute("COMMIT")
+            return cur.rowcount == 1
+
+    def is_cancelled(self, run_id: str) -> bool:
+        """Return True if the run has been marked cancelled."""
+        with self.db.connect() as conn:
+            row = conn.execute("SELECT status FROM runs WHERE run_id = ?", (run_id,)).fetchone()
+            return row is not None and row["status"] == "cancelled"
+
+    def finish_run(
+        self,
+        run_id: str,
+        new_status: str,
+        terminal_reason: Optional[str] = None,
+        execution_generation: Optional[int] = None,
+    ) -> bool:
+        """Transition a claimed run to waiting_approval, completed, or failed, fenced by execution_generation."""
+        if not execution_generation or execution_generation <= 0:
+            raise ValueError("execution_generation must be a positive integer")
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with self.db.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            cur = conn.execute(
                 """
                 UPDATE runs
                 SET status = ?, terminal_reason = ?, lease_expires_at = NULL, updated_at = ?
-                WHERE run_id = ? AND worker_id = ?
+                WHERE run_id = ?
+                  AND worker_id = ?
+                  AND execution_generation = ?
+                  AND status = 'running'
+                  AND lease_expires_at IS NOT NULL
+                  AND lease_expires_at > ?
                 """,
-                (new_status, terminal_reason, now_iso, run_id, self.worker_id),
+                (new_status, terminal_reason, now_iso, run_id, self.worker_id, execution_generation, now_iso),
             )
             conn.execute("COMMIT")
+            return cur.rowcount == 1
 
     def process_one(self, handler: Callable[[dict], tuple[str, Optional[str]]]) -> Optional[str]:
         """Claim and process a single run using handler(run) -> (new_status, terminal_reason)."""
@@ -109,12 +163,14 @@ class RunWorker:
 
         def _heartbeat_loop():
             while not stop_hb.wait(hb_interval):
-                if not self.heartbeat(run["run_id"]):
+                if not self.heartbeat(run["run_id"], execution_generation=run["execution_generation"]):
                     break
 
         hb_thread = threading.Thread(target=_heartbeat_loop, daemon=True)
         hb_thread.start()
         try:
+            if self.is_cancelled(run["run_id"]):
+                return run["run_id"]
             new_status, reason = handler(run)
         except Exception as exc:
             import logging
@@ -123,7 +179,14 @@ class RunWorker:
         finally:
             stop_hb.set()
             hb_thread.join(timeout=1.0)
-        self.finish_run(run["run_id"], new_status, reason)
+        committed = self.finish_run(run["run_id"], new_status, reason, execution_generation=run["execution_generation"])
+        if not committed:
+            import logging
+            logging.getLogger("devora.worker").warning(
+                "Run %s finalization rejected (lost ownership or cancelled, gen=%s)",
+                run["run_id"],
+                run["execution_generation"],
+            )
         return run["run_id"]
 
 
@@ -280,7 +343,7 @@ if __name__ == "__main__":
     from app.core.models import create_model_gateway
     from app.services.approval import ApprovalService
     from app.services.artifacts import ArtifactService
-    from app.services.sandbox import DockerSandboxExecutor
+    from app.services.sandbox_e2b import build_sandbox_executor
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
@@ -298,8 +361,10 @@ if __name__ == "__main__":
     db.init_schema()
 
     gateway = create_model_gateway(cfg)
-    sandbox = DockerSandboxExecutor(image=cfg.sandbox_image)
-    artifacts = ArtifactService(db, artifacts_root=cfg.artifacts_dir)
+    sandbox = build_sandbox_executor(cfg)
+    from app.services.storage import build_artifact_storage
+
+    artifacts = ArtifactService(db, artifacts_root=cfg.artifacts_dir, storage=build_artifact_storage(cfg))
     approvals = ApprovalService(db)
     handler = build_worker_handler(db, cfg, gateway, sandbox, artifacts, approvals)
 

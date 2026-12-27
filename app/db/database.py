@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS runs (
     status TEXT NOT NULL,
     worker_id TEXT,
     lease_expires_at TEXT,
+    execution_generation INTEGER NOT NULL DEFAULT 0,
     terminal_reason TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -156,6 +157,60 @@ CREATE TABLE IF NOT EXISTS auth_rate_limits (
 );
 
 CREATE INDEX IF NOT EXISTS idx_auth_rate_limits_ip ON auth_rate_limits(ip, attempted_at);
+
+CREATE TABLE IF NOT EXISTS code_executions (
+    execution_id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL REFERENCES users(user_id),
+    language TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    status TEXT NOT NULL,
+    verdict TEXT,
+    exit_code INTEGER,
+    stdout TEXT NOT NULL DEFAULT '',
+    stderr TEXT NOT NULL DEFAULT '',
+    compile_stdout TEXT NOT NULL DEFAULT '',
+    compile_stderr TEXT NOT NULL DEFAULT '',
+    compile_duration_ms INTEGER NOT NULL DEFAULT 0,
+    duration_ms INTEGER NOT NULL DEFAULT 0,
+    passed_count INTEGER NOT NULL DEFAULT 0,
+    total_count INTEGER NOT NULL DEFAULT 0,
+    provider TEXT NOT NULL DEFAULT 'docker',
+    request_json TEXT NOT NULL DEFAULT '{}',
+    worker_id TEXT,
+    lease_expires_at TEXT,
+    execution_generation INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_code_executions_user ON code_executions(user_id, created_at);
+
+CREATE TABLE IF NOT EXISTS code_execution_test_results (
+    id TEXT PRIMARY KEY,
+    execution_id TEXT NOT NULL REFERENCES code_executions(execution_id),
+    case_id TEXT NOT NULL,
+    passed INTEGER NOT NULL,
+    verdict TEXT NOT NULL,
+    is_hidden INTEGER NOT NULL DEFAULT 0,
+    stdout TEXT,
+    stderr TEXT,
+    expected_output TEXT,
+    exit_code INTEGER NOT NULL DEFAULT 0,
+    duration_ms INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_code_exec_tests_exec ON code_execution_test_results(execution_id);
+
+CREATE TABLE IF NOT EXISTS run_events (
+    event_id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    sequence INTEGER NOT NULL,
+    event_type TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    schema_version INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    UNIQUE (run_id, sequence)
+);
 """
 
 
@@ -213,6 +268,7 @@ class Database:
     def connect(self) -> Iterator[sqlite3.Connection]:
         conn = sqlite3.connect(self.db_path, timeout=30.0, isolation_level=None)
         conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
         conn.execute("PRAGMA busy_timeout = 10000")
         try:
             yield conn

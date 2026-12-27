@@ -59,7 +59,7 @@ def test_expired_lease_reclaimed_after_crash(tmp_path: Path):
     assert reclaimed is not None
     assert reclaimed["worker_id"] == "w2"
 
-    w2.finish_run("run-crash", "waiting_approval")
+    w2.finish_run("run-crash", "waiting_approval", execution_generation=reclaimed["execution_generation"])
     with db.connect() as conn:
         row = conn.execute("SELECT status, lease_expires_at FROM runs WHERE run_id = 'run-crash'").fetchone()
         assert row["status"] == "waiting_approval"

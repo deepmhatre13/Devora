@@ -1,0 +1,6 @@
+FROM node:20.18.0-alpine
+
+RUN npm install -g typescript@5.6.3
+
+USER 65534:65534
+WORKDIR /workspace
