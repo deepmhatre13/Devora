@@ -198,7 +198,7 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             key="devora_session",
             value=session_id,
             httponly=True,
-            samesite="none" if is_prod else "lax",
+            samesite="lax",
             secure=is_prod,
             max_age=86400,
         )

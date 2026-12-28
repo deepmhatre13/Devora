@@ -1,5 +1,8 @@
 {
   "rewrites": [
+    { "source": "/v1/:path*", "destination": "https://devora-sprl.onrender.com/v1/:path*" },
+    { "source": "/healthz", "destination": "https://devora-sprl.onrender.com/healthz" },
+    { "source": "/readyz", "destination": "https://devora-sprl.onrender.com/readyz" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }
