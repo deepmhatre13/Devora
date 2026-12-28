@@ -311,7 +311,12 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
     ):
         if devora_session:
             revoke_session(db, devora_session)
-        response.delete_cookie("devora_session")
+        response.delete_cookie(
+            key="devora_session",
+            httponly=True,
+            samesite="lax",
+            secure=(cfg.app_env.strip().lower() == "production"),
+        )
         return {"status": "logged_out"}
 
     @app.get("/v1/auth/github/login")
