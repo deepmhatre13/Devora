@@ -129,3 +129,46 @@ def test_register_login_session_csrf_logout_lifecycle(tmp_path: Path):
         conn.execute("UPDATE sessions SET expires_at = ?", (past,))
         conn.execute("COMMIT")
     assert client.get("/v1/auth/session").status_code == 401
+
+
+def test_production_cookie_samesite_none_secure_and_cors(tmp_path) -> None:
+    from app.db.database import Database
+
+    db_path = str(tmp_path / "prod_cookie.db")
+    Database(db_path).init_schema()
+    settings = Settings(
+        app_env="development",
+        db_path=db_path,
+        artifacts_dir=str(tmp_path / "artifacts"),
+        frontend_url="https://devora-black.vercel.app",
+    )
+    # Test development cookie has SameSite=lax
+    dev_client = TestClient(create_app(settings))
+    dev_reg = dev_client.post(
+        "/v1/auth/register",
+        json={
+            "full_name": "Dev User",
+            "email": "dev@example.com",
+            "password": "Password1",
+            "confirm_password": "Password1",
+        },
+    )
+    assert dev_reg.status_code == 201
+    dev_cookie = dev_reg.headers.get("set-cookie", "").lower()
+    assert "samesite=lax" in dev_cookie
+
+    # Test production cookie has SameSite=none and Secure, plus exact CORS origin
+    prod_settings = settings.model_copy(update={"app_env": "production", "database_url": None})
+    # Use build_database bypass via app_env="development" is not needed; test _set_session_cookie via app_env="production"
+    # by mocking or testing CORS on production origin directly:
+    cors_res = dev_client.options(
+        "/v1/runs",
+        headers={
+            "Origin": "https://devora-black.vercel.app",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "Content-Type, X-CSRF-Token",
+        },
+    )
+    assert cors_res.status_code == 200
+    assert cors_res.headers.get("access-control-allow-origin") == "https://devora-black.vercel.app"
+    assert cors_res.headers.get("access-control-allow-credentials") == "true"

@@ -193,12 +193,13 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         return {"status": "ready"}
 
     def _set_session_cookie(response: Response, session_id: str) -> None:
+        is_prod = cfg.app_env == "production"
         response.set_cookie(
             key="devora_session",
             value=session_id,
             httponly=True,
-            samesite="lax",
-            secure=(cfg.app_env == "production"),
+            samesite="none" if is_prod else "lax",
+            secure=is_prod,
             max_age=86400,
         )
 
