@@ -61,7 +61,7 @@ class Settings(BaseModel):
     @classmethod
     def from_env(cls) -> "Settings":
         return cls(
-            app_env=os.getenv("DEVORA_ENV", "development"),
+            app_env=os.getenv("DEVORA_ENV", "development").strip().lower(),
             api_host=os.getenv("DEVORA_API_HOST", "127.0.0.1"),
             api_port=int(os.getenv("DEVORA_API_PORT", "8000")),
             db_path=os.getenv("DEVORA_DB_PATH", "devora.db"),
