@@ -775,6 +775,23 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
             raw_files = svc.load_and_verify(row["storage_path"], row["manifest_sha256"])
             data["files"] = {k: v.decode("utf-8", errors="replace") for k, v in raw_files.items()}
         except ArtifactTamperError as exc:
+            import logging
+            import os
+            import socket
+            from pathlib import Path
+
+            logging.getLogger("devora.artifacts").warning(
+                "Artifact verification failed: run_id=%s artifact_id=%s host=%s pid=%s cwd=%s root=%s storage_path=%s expected_sha=%s reason=%s",
+                run_id,
+                row["artifact_id"],
+                socket.gethostname(),
+                os.getpid(),
+                os.getcwd(),
+                str(Path(cfg.artifacts_dir).resolve()),
+                row["storage_path"],
+                row["manifest_sha256"],
+                exc,
+            )
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
         return data
 
