@@ -1,0 +1,110 @@
+{
+  "c": {
+    "total": 10,
+    "executed": 10,
+    "passed": 9,
+    "pass_rate": {
+      "numerator": 9,
+      "denominator": 10,
+      "percentage": 90.0,
+      "ci_low": 59.58,
+      "ci_high": 98.21
+    }
+  },
+  "cpp": {
+    "total": 10,
+    "executed": 10,
+    "passed": 9,
+    "pass_rate": {
+      "numerator": 9,
+      "denominator": 10,
+      "percentage": 90.0,
+      "ci_low": 59.58,
+      "ci_high": 98.21
+    }
+  },
+  "html_css": {
+    "total": 10,
+    "executed": 10,
+    "passed": 10,
+    "pass_rate": {
+      "numerator": 10,
+      "denominator": 10,
+      "percentage": 100.0,
+      "ci_low": 72.25,
+      "ci_high": 100.0
+    }
+  },
+  "java": {
+    "total": 10,
+    "executed": 10,
+    "passed": 9,
+    "pass_rate": {
+      "numerator": 9,
+      "denominator": 10,
+      "percentage": 90.0,
+      "ci_low": 59.58,
+      "ci_high": 98.21
+    }
+  },
+  "javascript": {
+    "total": 10,
+    "executed": 10,
+    "passed": 10,
+    "pass_rate": {
+      "numerator": 10,
+      "denominator": 10,
+      "percentage": 100.0,
+      "ci_low": 72.25,
+      "ci_high": 100.0
+    }
+  },
+  "nextjs": {
+    "total": 10,
+    "executed": 10,
+    "passed": 10,
+    "pass_rate": {
+      "numerator": 10,
+      "denominator": 10,
+      "percentage": 100.0,
+      "ci_low": 72.25,
+      "ci_high": 100.0
+    }
+  },
+  "python": {
+    "total": 10,
+    "executed": 10,
+    "passed": 10,
+    "pass_rate": {
+      "numerator": 10,
+      "denominator": 10,
+      "percentage": 100.0,
+      "ci_low": 72.25,
+      "ci_high": 100.0
+    }
+  },
+  "react": {
+    "total": 10,
+    "executed": 10,
+    "passed": 10,
+    "pass_rate": {
+      "numerator": 10,
+      "denominator": 10,
+      "percentage": 100.0,
+      "ci_low": 72.25,
+      "ci_high": 100.0
+    }
+  },
+  "typescript": {
+    "total": 10,
+    "executed": 10,
+    "passed": 10,
+    "pass_rate": {
+      "numerator": 10,
+      "denominator": 10,
+      "percentage": 100.0,
+      "ci_low": 72.25,
+      "ci_high": 100.0
+    }
+  }
+}

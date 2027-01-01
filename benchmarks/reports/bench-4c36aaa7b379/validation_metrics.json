@@ -1,0 +1,92 @@
+{
+  "c": {
+    "tp": 0,
+    "fp": 0,
+    "tn": 9,
+    "fn": 1,
+    "precision": null,
+    "recall": 0.0,
+    "f1": null,
+    "specificity": 1.0
+  },
+  "cpp": {
+    "tp": 0,
+    "fp": 0,
+    "tn": 9,
+    "fn": 1,
+    "precision": null,
+    "recall": 0.0,
+    "f1": null,
+    "specificity": 1.0
+  },
+  "html_css": {
+    "tp": 1,
+    "fp": 0,
+    "tn": 9,
+    "fn": 0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "specificity": 1.0
+  },
+  "java": {
+    "tp": 0,
+    "fp": 0,
+    "tn": 9,
+    "fn": 1,
+    "precision": null,
+    "recall": 0.0,
+    "f1": null,
+    "specificity": 1.0
+  },
+  "javascript": {
+    "tp": 1,
+    "fp": 0,
+    "tn": 9,
+    "fn": 0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "specificity": 1.0
+  },
+  "nextjs": {
+    "tp": 1,
+    "fp": 0,
+    "tn": 9,
+    "fn": 0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "specificity": 1.0
+  },
+  "python": {
+    "tp": 1,
+    "fp": 0,
+    "tn": 9,
+    "fn": 0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "specificity": 1.0
+  },
+  "react": {
+    "tp": 1,
+    "fp": 0,
+    "tn": 9,
+    "fn": 0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "specificity": 1.0
+  },
+  "typescript": {
+    "tp": 1,
+    "fp": 0,
+    "tn": 9,
+    "fn": 0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "specificity": 1.0
+  }
+}

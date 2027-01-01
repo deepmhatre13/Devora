@@ -133,12 +133,43 @@ class PublishConfirmRequest(BaseModel):
 
 
 def create_app(settings: Optional[Settings] = None) -> FastAPI:
+    from contextlib import asynccontextmanager
+    import threading
+
     cfg = settings or Settings.from_env()
     db = build_database(cfg)
     if not db.is_postgres:
         db.init_schema()
 
-    app = FastAPI(title="Devora API", version="0.1.0")
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        stop_event = threading.Event()
+        worker_thread = None
+        if cfg.enable_embedded_worker:
+            from app.workers.runner import RunWorker, build_worker_handler
+
+            worker = RunWorker(db)
+            handler = build_worker_handler(cfg)
+
+            def _loop() -> None:
+                while not stop_event.is_set():
+                    try:
+                        processed = worker.process_one(handler)
+                    except Exception:
+                        processed = None
+                    if not processed:
+                        stop_event.wait(2.0)
+
+            worker_thread = threading.Thread(target=_loop, name="devora-embedded-worker", daemon=True)
+            worker_thread.start()
+        try:
+            yield
+        finally:
+            stop_event.set()
+            if worker_thread is not None:
+                worker_thread.join(timeout=5.0)
+
+    app = FastAPI(title="Devora API", version="0.1.0", lifespan=lifespan)
     app.state.settings = cfg
     app.state.db = db
 

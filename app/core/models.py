@@ -148,7 +148,7 @@ def create_model_gateway(settings: Any) -> ModelGateway:
         model=model_id,
         google_api_key=settings.google_api_key.get_secret_value(),
         response_mime_type="application/json",
-        max_output_tokens=8192,
+        max_output_tokens=getattr(settings, "max_output_tokens", 16384),
     )
 
     def _invoke_gemini(prompt: str) -> ModelResponse:

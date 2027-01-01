@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { apiRequest } from "../api/client.js";
+import { ApiError, apiRequest } from "../api/client.js";
 
 const AuthContext = createContext(null);
 
@@ -23,8 +23,12 @@ export function AuthProvider({ children }) {
       setCsrfToken(data.csrf_token || "");
       setStatus("authenticated");
       return true;
-    } catch {
-      clearSession();
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        clearSession();
+      } else {
+        setStatus("error");
+      }
       return false;
     }
   }, [clearSession]);

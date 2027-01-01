@@ -38,7 +38,9 @@ class Settings(BaseModel):
     sandbox_timeout_seconds: int = Field(default=15, ge=1, le=120)
     sandbox_memory_mb: int = Field(default=256, ge=64, le=4096)
     enable_public_execution: bool = Field(default=False)
+    enable_embedded_worker: bool = Field(default=False)
     model_name: str = Field(default="gemini-3.5-flash-lite")
+    max_output_tokens: int = Field(default=16384, ge=1024, le=65536)
     cors_origins: Optional[str] = None
 
     max_request_bytes: int = Field(default=65_536, ge=1024)
@@ -84,7 +86,9 @@ class Settings(BaseModel):
             sandbox_timeout_seconds=int(os.getenv("SANDBOX_TIMEOUT_SECONDS", "15")),
             sandbox_memory_mb=int(os.getenv("SANDBOX_MEMORY_MB", "256")),
             enable_public_execution=os.getenv("DEVORA_ENABLE_PUBLIC_EXECUTION", "false").lower() in ("1", "true", "yes"),
+            enable_embedded_worker=os.getenv("DEVORA_ENABLE_EMBEDDED_WORKER", "false").lower() in ("1", "true", "yes"),
             model_name=os.getenv("DEVORA_MODEL_NAME", "gemini-3.5-flash-lite"),
+            max_output_tokens=int(os.getenv("DEVORA_MAX_OUTPUT_TOKENS", "16384")),
             cors_origins=os.getenv("DEVORA_CORS_ORIGINS") or None,
             max_request_bytes=int(os.getenv("DEVORA_MAX_REQUEST_BYTES", "65536")),
             max_concurrent_runs_per_user=int(os.getenv("DEVORA_MAX_CONCURRENT_RUNS", "2")),

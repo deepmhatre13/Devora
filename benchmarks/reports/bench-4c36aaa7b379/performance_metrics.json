@@ -1,0 +1,92 @@
+{
+  "c": {
+    "sample_size": 10,
+    "min_ms": 0.0,
+    "max_ms": 0.0,
+    "mean_ms": 0.0,
+    "median_ms": 0.0,
+    "p90_ms": 0.0,
+    "p95_ms": 0.0,
+    "stddev_ms": 0.0
+  },
+  "cpp": {
+    "sample_size": 10,
+    "min_ms": 0.0,
+    "max_ms": 0.0,
+    "mean_ms": 0.0,
+    "median_ms": 0.0,
+    "p90_ms": 0.0,
+    "p95_ms": 0.0,
+    "stddev_ms": 0.0
+  },
+  "html_css": {
+    "sample_size": 10,
+    "min_ms": 0.0,
+    "max_ms": 0.0,
+    "mean_ms": 0.0,
+    "median_ms": 0.0,
+    "p90_ms": 0.0,
+    "p95_ms": 0.0,
+    "stddev_ms": 0.0
+  },
+  "java": {
+    "sample_size": 10,
+    "min_ms": 0.0,
+    "max_ms": 0.0,
+    "mean_ms": 0.0,
+    "median_ms": 0.0,
+    "p90_ms": 0.0,
+    "p95_ms": 0.0,
+    "stddev_ms": 0.0
+  },
+  "javascript": {
+    "sample_size": 10,
+    "min_ms": 0.0,
+    "max_ms": 0.0,
+    "mean_ms": 0.0,
+    "median_ms": 0.0,
+    "p90_ms": 0.0,
+    "p95_ms": 0.0,
+    "stddev_ms": 0.0
+  },
+  "nextjs": {
+    "sample_size": 10,
+    "min_ms": 0.0,
+    "max_ms": 0.0,
+    "mean_ms": 0.0,
+    "median_ms": 0.0,
+    "p90_ms": 0.0,
+    "p95_ms": 0.0,
+    "stddev_ms": 0.0
+  },
+  "python": {
+    "sample_size": 10,
+    "min_ms": 0.0,
+    "max_ms": 1.0,
+    "mean_ms": 0.1,
+    "median_ms": 0.0,
+    "p90_ms": 0.1,
+    "p95_ms": 0.55,
+    "stddev_ms": 0.32
+  },
+  "react": {
+    "sample_size": 10,
+    "min_ms": 0.0,
+    "max_ms": 0.0,
+    "mean_ms": 0.0,
+    "median_ms": 0.0,
+    "p90_ms": 0.0,
+    "p95_ms": 0.0,
+    "stddev_ms": 0.0
+  },
+  "typescript": {
+    "sample_size": 10,
+    "min_ms": 0.0,
+    "max_ms": 0.0,
+    "mean_ms": 0.0,
+    "median_ms": 0.0,
+    "p90_ms": 0.0,
+    "p95_ms": 0.0,
+    "stddev_ms": 0.0
+  }
+}
