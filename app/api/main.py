@@ -146,10 +146,26 @@ def create_app(settings: Optional[Settings] = None) -> FastAPI:
         stop_event = threading.Event()
         worker_thread = None
         if cfg.enable_embedded_worker:
+            from app.core.models import create_model_gateway
+            from app.services.approval import ApprovalService
+            from app.services.artifacts import ArtifactService
+            from app.services.sandbox_e2b import build_sandbox_executor
+            from app.services.storage import build_artifact_storage
             from app.workers.runner import RunWorker, build_worker_handler
 
+            gateway = create_model_gateway(cfg)
+            sandbox = build_sandbox_executor(cfg)
+            artifacts = ArtifactService(db, artifacts_root=cfg.artifacts_dir, storage=build_artifact_storage(cfg))
+            approvals = ApprovalService(db)
             worker = RunWorker(db)
-            handler = build_worker_handler(cfg)
+            handler = build_worker_handler(
+                db=db,
+                settings=cfg,
+                gateway=gateway,
+                sandbox=sandbox,
+                artifacts=artifacts,
+                approvals=approvals,
+            )
 
             def _loop() -> None:
                 while not stop_event.is_set():

@@ -17,15 +17,17 @@ def test_embedded_worker_processes_queued_run_and_shuts_down(tmp_path, monkeypat
         db_path=db_path,
         artifacts_dir=str(tmp_path / "artifacts"),
         enable_embedded_worker=True,
+        google_api_key="AIza_test_key_123456",
     )
 
     processed_runs: list[str] = []
 
-    def _fake_handler(run: dict) -> dict:
+    def _fake_handler(run: dict) -> tuple[str, None]:
         processed_runs.append(run["run_id"])
         return ("waiting_approval", None)
 
-    monkeypatch.setattr("app.workers.runner.build_worker_handler", lambda _cfg: _fake_handler)
+    monkeypatch.setattr("app.core.models.create_model_gateway", lambda _cfg: object())
+    monkeypatch.setattr("app.workers.runner.build_worker_handler", lambda **_kwargs: _fake_handler)
 
     app = create_app(settings)
     _, api_key = create_user_with_api_key(Database(db_path), "embedded@example.com")
@@ -52,3 +54,25 @@ def test_embedded_worker_processes_queued_run_and_shuts_down(tmp_path, monkeypat
 
         assert run_id in processed_runs
         assert status_val == "waiting_approval"
+
+
+def test_embedded_worker_constructs_real_handler_without_mocking_signature(tmp_path, monkeypatch) -> None:
+    db_path = str(tmp_path / "embedded_real.db")
+    Database(db_path).init_schema()
+    settings = Settings(
+        db_path=db_path,
+        artifacts_dir=str(tmp_path / "artifacts"),
+        enable_embedded_worker=True,
+        google_api_key="AIza_test_key_123456",
+        sandbox_provider="docker",
+    )
+
+    class _FakeGateway:
+        pass
+
+    monkeypatch.setattr("app.core.models.create_model_gateway", lambda _cfg: _FakeGateway())
+
+    app = create_app(settings)
+    with TestClient(app) as client:
+        assert client.get("/healthz").status_code == 200
+        assert client.get("/readyz").status_code == 200
