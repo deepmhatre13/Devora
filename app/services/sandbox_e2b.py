@@ -46,24 +46,37 @@ class E2BSandboxExecutor(SandboxExecutor):
 
     def execute(
         self,
-        files: Dict[str, bytes],
-        entrypoint: str,
+        artifact_files: Dict[str, bytes],
+        command: list[str] | str,
         limits: Optional[SandboxLimits] = None,
         run_id: str = "",
         exec_id: str = "",
     ) -> ExecutionResult:
+        import shlex
+
         limits = limits or SandboxLimits()
-        norm_entry = _validate_rel_path(entrypoint)
+        if isinstance(command, str):
+            norm_entry = _validate_rel_path(command)
+            cmd_str = f"python /workspace/{shlex.quote(norm_entry)}"
+        elif isinstance(command, list) and command and all(isinstance(c, str) for c in command):
+            if command[0] in ("python", "python3") and len(command) == 2 and not command[1].startswith("-"):
+                norm_entry = _validate_rel_path(command[1])
+                cmd_str = f"python /workspace/{shlex.quote(norm_entry)}"
+            else:
+                cmd_str = "cd /workspace && " + " ".join(shlex.quote(c) for c in command)
+        else:
+            raise TypeError(f"command must be a non-empty list[str] or str, got {type(command).__name__}")
+
         t0 = time.monotonic()
         sbx = None
         try:
             sbx = self._create_sandbox(limits.timeout_seconds)
-            for raw_path, content in files.items():
+            for raw_path, content in artifact_files.items():
                 rel = _validate_rel_path(raw_path)
                 sbx.files.write(f"/workspace/{rel}", content)
 
             res = sbx.commands.run(
-                f"python /workspace/{norm_entry}",
+                cmd_str,
                 timeout=limits.timeout_seconds,
             )
             duration_ms = int((time.monotonic() - t0) * 1000)

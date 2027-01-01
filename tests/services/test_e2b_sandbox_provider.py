@@ -70,3 +70,43 @@ def test_e2b_executor_success_timeout_and_cleanup():
 
     with pytest.raises(ArchiveValidationError):
         executor.execute({"../evil.py": b"x"}, "main.py")
+
+
+def test_e2b_executor_accepts_command_list_and_rejects_invalid_type() -> None:
+    import pytest
+
+    class _FakeRes:
+        exit_code = 0
+        stdout = "ok\n"
+        stderr = ""
+
+    class _FakeFiles:
+        def write(self, path: str, content: bytes) -> None:
+            pass
+
+    class _FakeCommands:
+        def __init__(self) -> None:
+            self.last_cmd = ""
+
+        def run(self, cmd: str, timeout: int = 10) -> _FakeRes:
+            self.last_cmd = cmd
+            return _FakeRes()
+
+    class _FakeSbx:
+        def __init__(self) -> None:
+            self.files = _FakeFiles()
+            self.commands = _FakeCommands()
+
+        def kill(self) -> None:
+            pass
+
+    sbx = _FakeSbx()
+    from app.services.sandbox_e2b import E2BSandboxExecutor
+
+    executor = E2BSandboxExecutor(api_key="test-key", sandbox_factory=lambda **_kw: sbx)
+    res = executor.execute({"main.py": b"print('ok')"}, ["python", "main.py"])
+    assert res.exit_code == 0
+    assert "/workspace/main.py" in sbx.commands.last_cmd
+
+    with pytest.raises(TypeError):
+        executor.execute({"main.py": b"print('ok')"}, 123)  # type: ignore[arg-type]
